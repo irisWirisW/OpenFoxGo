@@ -1,0 +1,335 @@
+{
+  "features" : [
+    "refractivity"
+  ],
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [
+          "display-p3:0.97200,0.83200,0.53500,1.00000",
+          "display-p3:0.73500,0.47800,0.20500,1.00000"
+        ],
+        "orientation" : {
+          "start" : {
+            "x" : 0.16,
+            "y" : 0.05
+          },
+          "stop" : {
+            "x" : 0.84,
+            "y" : 0.95
+          }
+        }
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "linear-gradient" : [
+          "display-p3:0.17000,0.16200,0.19200,1.00000",
+          "display-p3:0.05500,0.05300,0.06800,1.00000"
+        ],
+        "orientation" : {
+          "start" : {
+            "x" : 0.18,
+            "y" : 0.05
+          },
+          "stop" : {
+            "x" : 0.82,
+            "y" : 0.95
+          }
+        }
+      }
+    }
+  ],
+  "groups" : [
+    {
+      "blur-material" : 0.08,
+      "layers" : [
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "linear-gradient" : [
+                  "display-p3:1.00000,0.78500,0.25000,1.00000",
+                  "display-p3:0.98500,0.23500,0.13000,1.00000"
+                ],
+                "orientation" : {
+                  "start" : {
+                    "x" : 0.22,
+                    "y" : 0.12
+                  },
+                  "stop" : {
+                    "x" : 0.8,
+                    "y" : 0.9
+                  }
+                }
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "linear-gradient" : [
+                  "display-p3:1.00000,0.83500,0.32000,1.00000",
+                  "display-p3:1.00000,0.31000,0.17000,1.00000"
+                ],
+                "orientation" : {
+                  "start" : {
+                    "x" : 0.22,
+                    "y" : 0.12
+                  },
+                  "stop" : {
+                    "x" : 0.8,
+                    "y" : 0.9
+                  }
+                }
+              }
+            }
+          ],
+          "glass" : true,
+          "image-name" : "05-hero-fox-ring.svg",
+          "name" : "Hero Fox-Spirit Ring & Tianyuan Star"
+        },
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "linear-gradient" : [
+                  "display-p3:0.07000,0.80500,0.59500,1.00000",
+                  "display-p3:0.01500,0.54500,0.44000,1.00000"
+                ],
+                "orientation" : {
+                  "start" : {
+                    "x" : 0.22,
+                    "y" : 0.12
+                  },
+                  "stop" : {
+                    "x" : 0.8,
+                    "y" : 0.9
+                  }
+                }
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "linear-gradient" : [
+                  "display-p3:0.32000,0.97500,0.77000,1.00000",
+                  "display-p3:0.06000,0.73000,0.58500,1.00000"
+                ],
+                "orientation" : {
+                  "start" : {
+                    "x" : 0.22,
+                    "y" : 0.12
+                  },
+                  "stop" : {
+                    "x" : 0.8,
+                    "y" : 0.9
+                  }
+                }
+              }
+            }
+          ],
+          "glass" : true,
+          "image-name" : "04-ai-candidate.svg",
+          "name" : "KataGo AI Candidate Jade Ring"
+        }
+      ],
+      "lighting" : "combined",
+      "name" : "Tianyuan & AI Glass Accents",
+      "refractivity" : {
+        "depth" : 0.25,
+        "enabled" : true,
+        "strength" : 0.76
+      },
+      "shadow" : {
+        "kind" : "layer-color",
+        "opacity" : 0.48
+      },
+      "specular" : true,
+      "specular-highlight-placement" : "automatic",
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.16
+      }
+    },
+    {
+      "blur-material" : 0.46,
+      "layers" : [
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "linear-gradient" : [
+                  "display-p3:1.00000,0.99800,0.99400,1.00000",
+                  "display-p3:0.87500,0.90000,0.93800,1.00000"
+                ],
+                "orientation" : {
+                  "start" : {
+                    "x" : 0.24,
+                    "y" : 0.1
+                  },
+                  "stop" : {
+                    "x" : 0.78,
+                    "y" : 0.92
+                  }
+                }
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "linear-gradient" : [
+                  "display-p3:0.99200,0.99600,1.00000,1.00000",
+                  "display-p3:0.80500,0.84200,0.90200,1.00000"
+                ],
+                "orientation" : {
+                  "start" : {
+                    "x" : 0.24,
+                    "y" : 0.1
+                  },
+                  "stop" : {
+                    "x" : 0.78,
+                    "y" : 0.92
+                  }
+                }
+              }
+            }
+          ],
+          "glass" : true,
+          "image-name" : "03-stones-white.svg",
+          "name" : "Clamshell White Go Stones"
+        }
+      ],
+      "lighting" : "combined",
+      "name" : "Clamshell White Stones",
+      "refractivity" : {
+        "depth" : 0.4,
+        "enabled" : true,
+        "strength" : 0.88
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.44
+      },
+      "specular" : true,
+      "specular-highlight-placement" : "automatic",
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.16
+      }
+    },
+    {
+      "blur-material" : 0.24,
+      "layers" : [
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "linear-gradient" : [
+                  "display-p3:0.25000,0.28000,0.31000,1.00000",
+                  "display-p3:0.02600,0.03300,0.04300,1.00000"
+                ],
+                "orientation" : {
+                  "start" : {
+                    "x" : 0.24,
+                    "y" : 0.1
+                  },
+                  "stop" : {
+                    "x" : 0.78,
+                    "y" : 0.92
+                  }
+                }
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "linear-gradient" : [
+                  "display-p3:0.32000,0.36200,0.40500,1.00000",
+                  "display-p3:0.04600,0.05600,0.07300,1.00000"
+                ],
+                "orientation" : {
+                  "start" : {
+                    "x" : 0.24,
+                    "y" : 0.1
+                  },
+                  "stop" : {
+                    "x" : 0.78,
+                    "y" : 0.92
+                  }
+                }
+              }
+            }
+          ],
+          "glass" : true,
+          "image-name" : "02-stones-black.svg",
+          "name" : "Yunzi Black Go Stones"
+        }
+      ],
+      "lighting" : "combined",
+      "name" : "Yunzi Black Stones",
+      "refractivity" : {
+        "depth" : 0.34,
+        "enabled" : true,
+        "strength" : 0.7
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.58
+      },
+      "specular" : true,
+      "specular-highlight-placement" : "automatic",
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.14
+      }
+    },
+    {
+      "layers" : [
+        {
+          "fill-specializations" : [
+            {
+              "value" : {
+                "solid" : "display-p3:0.24000,0.13800,0.05000,1.00000"
+              }
+            },
+            {
+              "appearance" : "dark",
+              "value" : {
+                "solid" : "display-p3:0.93500,0.78000,0.48500,1.00000"
+              }
+            }
+          ],
+          "glass" : false,
+          "image-name" : "01-board-grid.svg",
+          "name" : "Etched 3x3 Board Grid & Hoshi",
+          "opacity-specializations" : [
+            {
+              "value" : 0.54
+            },
+            {
+              "appearance" : "dark",
+              "value" : 0.35
+            }
+          ]
+        }
+      ],
+      "lighting" : "combined",
+      "name" : "Kaya Board Grid",
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0.0
+      },
+      "specular" : false,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.0
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}

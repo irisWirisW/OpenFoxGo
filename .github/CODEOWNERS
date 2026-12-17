@@ -1,0 +1,6 @@
+# Repository owner review required for core precompiled frameworks, packaging scripts, and CI/Release workflows
+/Frameworks/            @irisWirisW
+/.github/               @irisWirisW
+/scripts/               @irisWirisW
+/Casks/                 @irisWirisW
+/Package.swift          @irisWirisW

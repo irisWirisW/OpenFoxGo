@@ -1,0 +1,71 @@
+# =============================================================================
+# Local Workspace & Private Directories
+# =============================================================================
+/Private/
+*.log
+
+# =============================================================================
+# Swift Package Manager & Xcode
+# =============================================================================
+.build/
+/dist/
+/Packages/
+Package.pins
+DerivedData/
+.swiftpm/
+build/
+*.app/
+*.dmg
+
+# Explicitly allow precompiled open-source dependency frameworks (arm64 & x86_64)
+!/Frameworks/YehuGoKit-arm64.xcframework/
+!/Frameworks/YehuGoKit-arm64.xcframework/**
+!/Frameworks/YehuGoKit-x86_64.xcframework/
+!/Frameworks/YehuGoKit-x86_64.xcframework/**
+
+# Xcode generated & user state
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+*.moved-aside
+*.hmap
+*.xccheckout
+*.xcscmblueprint
+*.dSYM.zip
+*.dSYM
+
+# =============================================================================
+# macOS System Files
+# =============================================================================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# =============================================================================
+# IDEs, Editors & AI Tooling
+# =============================================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.claude/
+CLAUDE.local.md
+
+# =============================================================================
+# Local Secrets & Credentials
+# =============================================================================
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.mobileprovision
+credentials*.json

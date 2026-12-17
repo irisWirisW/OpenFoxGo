@@ -1,0 +1,45 @@
+name: Bug 反馈
+description: 报告 macOS 客户端界面、对弈交互、复盘或本地 KataGo 分析异常
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **隐私提示**：上传截图或粘贴 `~/Library/Logs/YehuGoKit/yehugokit.log` 日志前，请确认已抹去个人账号昵称、手机号、UID 及任何 Session Token。
+
+  - type: input
+    id: env
+    attributes:
+      label: 系统与环境
+      description: macOS 版本、芯片架构（Apple Silicon / Intel）及客户端版本
+      placeholder: "macOS 26.2 (M3 Pro), OpenFoxGo v0.1.0, KataGo 1.15.3 (Metal)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 清晰描述触发该问题的操作路径
+      placeholder: |
+        1. 打开「对弈与观战」工作区
+        2. 进入任意直播房间
+        3. 点击……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为与实际行为
+      description: 说明预期表现与实际发生的异常现象
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 诊断日志摘录（可选）
+      description: 可通过菜单「工具 → 网络诊断与通用 RPC 调试台 (⌘D)」或 ~/Library/Logs/YehuGoKit/yehugokit.log 获取相关片段（请先脱敏）
+      render: text

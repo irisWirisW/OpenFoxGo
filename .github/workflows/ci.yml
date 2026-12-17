@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-test:
+    name: Hygiene, Build & Unit Tests
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Block unauthorized PR changes to precompiled Frameworks or Workflows
+        if: github.event_name == 'pull_request'
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$PR_AUTHOR" != "$REPO_OWNER" ]]; then
+            PROTECTED_DIFF=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" -- Frameworks/ .github/workflows/ || true)
+            if [[ -n "$PROTECTED_DIFF" ]]; then
+              echo "::error::Pull requests from contributors may not modify precompiled Frameworks/ or .github/workflows/:"
+              echo "$PROTECTED_DIFF"
+              exit 1
+            fi
+          fi
+
+      - name: Verify repository hygiene
+        run: |
+          set -euo pipefail
+          echo "==> Auditing tracked files for private directories or local secrets..."
+          FORBIDDEN_TRACKED=$(git ls-files | grep -E '^(Private/)|(\.(p12|mobileprovision|pem|key)$)|(^|/)(\.env(\..*)?|credentials.*\.json)$' || true)
+          if [[ -n "$FORBIDDEN_TRACKED" ]]; then
+            echo "::error::Forbidden private or credential files are tracked in Git:"
+            echo "$FORBIDDEN_TRACKED"
+            exit 1
+          fi
+
+          for FW_ARCH in arm64 x86_64; do
+            if [[ ! -d "Frameworks/YehuGoKit-${FW_ARCH}.xcframework" ]]; then
+              echo "::error::Frameworks/YehuGoKit-${FW_ARCH}.xcframework is missing from the repository."
+              exit 1
+            fi
+          done
+
+          echo "==> Auditing YehuGoKit XCFrameworks for local path leaks..."
+          if grep -rnE '/Users/[a-zA-Z0-9._-]+/' Frameworks/YehuGoKit-arm64.xcframework Frameworks/YehuGoKit-x86_64.xcframework >/dev/null 2>&1; then
+            echo "::error::Detected local macOS user path inside Frameworks/YehuGoKit-*.xcframework."
+            exit 1
+          fi
+          echo "Repository hygiene check passed."
+
+      - name: Select latest Xcode toolchain
+        run: |
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [[ -n "$LATEST_XCODE" ]]; then
+            echo "Selecting Xcode at $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Run unit tests & build verification (default arm64)
+        run: swift test --parallel
+
+      - name: Verify Intel x86_64 framework compilation check
+        run: |
+          YEHUGOKIT_ARCH=x86_64 swift build --arch x86_64

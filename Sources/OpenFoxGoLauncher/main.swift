@@ -1,0 +1,3 @@
+import OpenFoxGoDesktop
+
+runOpenFoxGoDesktop()

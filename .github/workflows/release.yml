@@ -1,0 +1,222 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (e.g. v0.1.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark as pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build macOS 26+ (arm64) App & Publish Release
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            RAW_TAG="${INPUT_VERSION}"
+          else
+            RAW_TAG="${GITHUB_REF_NAME}"
+          fi
+          TAG="v${RAW_TAG#v}"
+          VERSION="${TAG#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid semantic version '${VERSION}' (expected X.Y.Z or X.Y.Z-prerelease)."
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Select latest Xcode toolchain
+        run: |
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [[ -n "$LATEST_XCODE" ]]; then
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Run unit tests before release
+        run: swift test --parallel
+
+      - name: Import Developer ID certificate (optional)
+        id: signing
+        env:
+          MACOS_CERT_BASE64: ${{ secrets.MACOS_CERT_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$MACOS_CERT_BASE64" && -n "$MACOS_CERT_PASSWORD" && -n "$MACOS_SIGN_IDENTITY" ]]; then
+            echo "==> Importing Developer ID certificate into temporary keychain..."
+            KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+            KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+            CERT_PATH="$RUNNER_TEMP/certificate.p12"
+
+            echo "$MACOS_CERT_BASE64" | base64 --decode > "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" \
+              -P "$MACOS_CERT_PASSWORD" \
+              -A -t cert -f pkcs12 \
+              -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+            rm -f "$CERT_PATH"
+
+            echo "identity=${MACOS_SIGN_IDENTITY}" >> "$GITHUB_OUTPUT"
+            echo "keychain=${KEYCHAIN_PATH}" >> "$GITHUB_OUTPUT"
+          else
+            echo "==> No Developer ID secrets configured; falling back to ad-hoc signing."
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build macOS 26+ arm64 DMG & ZIP
+        run: |
+          chmod +x ./scripts/package_app.sh
+          ./scripts/package_app.sh \
+            --arch arm64 \
+            --version "${{ steps.meta.outputs.version }}" \
+            --sign-identity "${{ steps.signing.outputs.identity }}" \
+            --zip \
+            --dmg
+          ls -lh dist/
+
+      - name: Notarize and staple DMG (optional)
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.signing.outputs.identity }}" != "-" && -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_SPECIFIC_PASSWORD" ]]; then
+            DMG_FILE="dist/OpenFoxGo-${{ steps.meta.outputs.version }}-macOS-arm64.dmg"
+            echo "==> Submitting ${DMG_FILE} for Apple notarization..."
+            xcrun notarytool submit "$DMG_FILE" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+              --wait
+            xcrun stapler staple "$DMG_FILE"
+            xcrun stapler validate "$DMG_FILE"
+            (cd dist && shasum -a 256 OpenFoxGo-* > SHA256SUMS.txt)
+          else
+            echo "==> Skipping Apple notarization (Developer ID or Apple ID credentials not configured)."
+          fi
+
+      - name: Clean up signing keychain
+        if: always() && steps.signing.outputs.keychain != ''
+        run: |
+          security delete-keychain "${{ steps.signing.outputs.keychain }}" || true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          PRERELEASE_FLAG=()
+          if [[ "${{ inputs.prerelease }}" == "true" || "$TAG" == *"-"* ]]; then
+            PRERELEASE_FLAG+=(--prerelease)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              dist/OpenFoxGo-*.dmg \
+              dist/OpenFoxGo-*.zip \
+              dist/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "$TAG" \
+              dist/OpenFoxGo-*.dmg \
+              dist/OpenFoxGo-*.zip \
+              dist/SHA256SUMS.txt \
+              --title "OpenFoxGo ${TAG}" \
+              --generate-notes \
+              "${PRERELEASE_FLAG[@]}"
+          fi
+
+          # Publish a static latest.json manifest on the release so clients can fetch
+          # release metadata through GitHub release proxy mirrors without hitting api.github.com.
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > dist/latest.json
+          gh release upload "$TAG" dist/latest.json --clobber
+
+      - name: Update bundled Homebrew Cask (stable releases)
+        if: inputs.prerelease != true && !contains(steps.meta.outputs.tag, '-')
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          DMG_FILE="dist/OpenFoxGo-${VERSION}-macOS-arm64.dmg"
+          DMG_SHA256="$(shasum -a 256 "$DMG_FILE" | awk '{print $1}')"
+          CASK_TMP="$RUNNER_TEMP/openfoxgo.rb"
+
+          cat > "$CASK_TMP" <<EOF
+          cask "openfoxgo" do
+            version "${VERSION}"
+            sha256 "${DMG_SHA256}"
+
+            url "https://github.com/${GITHUB_REPOSITORY}/releases/download/v#{version}/OpenFoxGo-#{version}-macOS-arm64.dmg"
+            name "OpenFoxGo"
+            desc "Native macOS desktop client for Fox Go (FoxWQ) with KataGo analysis"
+            homepage "https://github.com/${GITHUB_REPOSITORY}"
+
+            livecheck do
+              url :url
+              strategy :github_latest
+            end
+
+            depends_on macos: ">= :tahoe"
+            depends_on arch: :arm64
+
+            app "OpenFoxGo.app"
+
+            postflight do
+              system_command "/usr/bin/xattr",
+                             args: ["-cr", "#{appdir}/OpenFoxGo.app"]
+            end
+
+            zap trash: [
+              "~/Library/Application Support/OpenFoxGo",
+              "~/Library/Logs/YehuGoKit",
+              "~/Library/Preferences/com.openfoxgo.macos.plist",
+            ]
+          end
+          EOF
+
+          # Dedent leading 10 spaces from heredoc inside YAML
+          sed -E 's/^          //' "$CASK_TMP" > "$RUNNER_TEMP/openfoxgo.clean.rb"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          mkdir -p Casks
+          cp "$RUNNER_TEMP/openfoxgo.clean.rb" Casks/openfoxgo.rb
+
+          if ! git diff --quiet Casks/openfoxgo.rb; then
+            git add Casks/openfoxgo.rb
+            git commit -m "chore(cask): bump OpenFoxGo to v${VERSION} [skip ci]"
+            git push origin main || echo "::warning::Could not push updated Cask to main (check branch protection rules)."
+          fi
