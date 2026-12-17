@@ -1,6 +1,6 @@
 cask "openfoxgo" do
   version "0.1.0"
-  sha256 :no_check
+  sha256 "d197666b5c9204b502a53affbc05ad3a07a8b2936ca11f88202143f2efba190a"
 
   url "https://github.com/irisWirisW/OpenFoxGo/releases/download/v#{version}/OpenFoxGo-#{version}-macOS-arm64.dmg"
   name "OpenFoxGo"
@@ -19,7 +19,7 @@ cask "openfoxgo" do
 
   postflight do
     system_command "/usr/bin/xattr",
-                   args: ["-cr", "#{appdir}/OpenFoxGo.app"]
+         args: ["-cr", "#{appdir}/OpenFoxGo.app"]
   end
 
   zap trash: [
