@@ -51,10 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyApplicationIcon(for appearance: NSAppearance) {
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let resourceName = isDark ? "AppIcon-Dark" : "AppIcon-Default"
-        if let url = Bundle.module.url(forResource: resourceName, withExtension: "png"),
+        if let url = AppResources.url(forResource: resourceName, withExtension: "png"),
            let rawImage = NSImage(contentsOf: url) {
             NSApp.applicationIconImage = Self.makeDockAlignedAppIcon(from: rawImage)
-        } else if let icnsURL = Bundle.module.url(forResource: "AppIcon", withExtension: "icns"),
+        } else if let icnsURL = AppResources.url(forResource: "AppIcon", withExtension: "icns"),
                   let image = NSImage(contentsOf: icnsURL) {
             NSApp.applicationIconImage = image
         }

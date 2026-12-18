@@ -100,30 +100,67 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/$EXECUTABLE_NAME"
 chmod +x "$MACOS_DIR/$EXECUTABLE_NAME"
 
-# Copy SwiftPM resource bundle(s) so Bundle.module resolves inside .app/Contents/Resources/
+# Copy SwiftPM resource bundle(s) into .app/Contents/Resources/
 while IFS= read -r -d '' bundle; do
     cp -R "$bundle" "$RESOURCES_DIR/"
 done < <(find "$BIN_DIR" -maxdepth 1 -name "*.bundle" -print0)
 
-# Copy classic .icns fallback icon
-ICNS_SRC="$REPO_ROOT/Sources/OpenFoxGo/Resources/AppIcon.icns"
-if [[ -f "$ICNS_SRC" ]]; then
-    cp "$ICNS_SRC" "$RESOURCES_DIR/AppIcon.icns"
-fi
-
-# Compile Icon Composer AppIcon.icon into Assets.car when supported by local Xcode SDK
+# Compile Icon Composer AppIcon.icon into Assets.car when supported by local Xcode SDK.
+# If the installed Xcode (e.g. Xcode 26.x on CI) rejects macOS 27-only keys like
+# "features": ["refractivity"], fall back to a macOS 26-compatible copy so Assets.car
+# is still compiled into the app bundle.
 ICON_PROJECT="$REPO_ROOT/AppIcon.icon"
 if [[ -d "$ICON_PROJECT" ]] && xcrun --find actool >/dev/null 2>&1; then
     ACTOOL_PLIST="$(mktemp "${TMPDIR:-/tmp}/actool-info.XXXXXX.plist")"
+    ACTOOL_ERR="$(mktemp "${TMPDIR:-/tmp}/actool-err.XXXXXX.log")"
     if xcrun actool "$ICON_PROJECT" \
         --compile "$RESOURCES_DIR" \
         --app-icon AppIcon \
         --minimum-deployment-target "$MIN_MACOS" \
         --platform macosx \
-        --output-partial-info-plist "$ACTOOL_PLIST" >/dev/null 2>&1; then
+        --output-partial-info-plist "$ACTOOL_PLIST" >/dev/null 2>"$ACTOOL_ERR"; then
         echo "==> Compiled AppIcon.icon into Assets.car"
+    else
+        echo "==> actool rejected native AppIcon.icon; retrying with macOS 26-compatible icon.json..."
+        COMPAT_ICON_DIR="$(mktemp -d "${TMPDIR:-/tmp}/AppIcon-compat.XXXXXX")"
+        COMPAT_ICON="$COMPAT_ICON_DIR/AppIcon.icon"
+        cp -R "$ICON_PROJECT" "$COMPAT_ICON"
+        python3 - "$COMPAT_ICON/icon.json" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+data = json.loads(p.read_text(encoding="utf-8"))
+data.pop("features", None)
+for group in data.get("groups", []):
+    for key in (
+        "refractivity",
+        "refractivity-specializations",
+        "specular-highlight-placement",
+        "specular-highlight-placement-specializations",
+    ):
+        group.pop(key, None)
+p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
+        if xcrun actool "$COMPAT_ICON" \
+            --compile "$RESOURCES_DIR" \
+            --app-icon AppIcon \
+            --minimum-deployment-target "$MIN_MACOS" \
+            --platform macosx \
+            --output-partial-info-plist "$ACTOOL_PLIST" >/dev/null 2>"$ACTOOL_ERR"; then
+            echo "==> Compiled macOS 26-compatible AppIcon.icon into Assets.car"
+        else
+            echo "::warning::Failed to compile AppIcon.icon into Assets.car; falling back to AppIcon.icns." >&2
+            cat "$ACTOOL_ERR" >&2 || true
+        fi
+        rm -rf "$COMPAT_ICON_DIR"
     fi
-    rm -f "$ACTOOL_PLIST"
+    rm -f "$ACTOOL_PLIST" "$ACTOOL_ERR"
+fi
+
+# Copy high-resolution Dock-aligned classic .icns fallback icon after actool
+# (actool emits a smaller fallback AppIcon.icns alongside Assets.car).
+ICNS_SRC="$REPO_ROOT/Sources/OpenFoxGo/Resources/AppIcon.icns"
+if [[ -f "$ICNS_SRC" ]]; then
+    cp "$ICNS_SRC" "$RESOURCES_DIR/AppIcon.icns"
 fi
 
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
@@ -197,6 +234,18 @@ else
     codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_DIR"
 fi
 codesign --verify --deep --strict "$APP_DIR"
+
+if [[ ! -d "$RESOURCES_DIR/OpenFoxGo_OpenFoxGoDesktop.bundle" ]]; then
+    echo "Error: Missing SwiftPM resource bundle in $RESOURCES_DIR" >&2
+    exit 1
+fi
+if [[ ! -f "$RESOURCES_DIR/AppIcon.icns" ]]; then
+    echo "Error: Missing AppIcon.icns in $RESOURCES_DIR" >&2
+    exit 1
+fi
+if [[ ! -f "$RESOURCES_DIR/Assets.car" ]]; then
+    echo "::warning::Assets.car was not generated in $RESOURCES_DIR (app will use AppIcon.icns fallback)." >&2
+fi
 
 ARTIFACT_STEM="OpenFoxGo-${VERSION}-macOS-${TARGET_ARCH}"
 

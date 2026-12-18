@@ -182,7 +182,7 @@ final class UpdateSheetController: NSViewController {
     private func resolvedAppIconImage() -> NSImage? {
         let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let name = isDark ? "AppIcon-Dark" : "AppIcon-Default"
-        if let url = Bundle.module.url(forResource: name, withExtension: "png"),
+        if let url = AppResources.url(forResource: name, withExtension: "png"),
            let image = NSImage(contentsOf: url) {
             return image
         }
