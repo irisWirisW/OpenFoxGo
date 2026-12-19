@@ -195,6 +195,9 @@ public struct YehuGoConfiguration : Swift::Sendable {
   public static var defaultMainlandFGWNode: YehuGoKit::DynamicServerNode {
     get
   }
+  public static var defaultMainlandOldTransitNode: YehuGoKit::DynamicServerNode {
+    get
+  }
   public static var defaultMainlandOldChatNode: YehuGoKit::DynamicServerNode {
     get
   }
@@ -300,6 +303,119 @@ public enum YehuGoCrypto {
   public static func rsaEncryptPKCS1(plaintext: Foundation::Data, publicKey: Security::SecKey) throws -> Swift::String
   public static func rsaDecryptPKCS1(base64Ciphertext: Swift::String, privateKey: Security::SecKey) throws -> Foundation::Data
 }
+public enum CandidateInsightTag : Swift::String, Swift::Codable, Swift::Equatable, Swift::Sendable {
+  case consensus
+  case tesuji
+  case trapWarning
+  case normal
+  public var displayBadge: Swift::String? {
+    get
+  }
+  public init?(rawValue: Swift::String)
+  public typealias RawValue = Swift::String
+  public var rawValue: Swift::String {
+    get
+  }
+}
+public enum CandidateLossTier : Swift::String, Swift::Codable, Swift::Equatable, Swift::Sendable {
+  case best
+  case good
+  case slightLoss
+  case mistake
+  public init?(rawValue: Swift::String)
+  public typealias RawValue = Swift::String
+  public var rawValue: Swift::String {
+    get
+  }
+}
+public enum PVSupportLevel : Swift::String, Swift::Codable, Swift::Equatable, Swift::Sendable {
+  case strong
+  case medium
+  case weak
+  public var displayLabel: Swift::String {
+    get
+  }
+  public init?(rawValue: Swift::String)
+  public typealias RawValue = Swift::String
+  public var rawValue: Swift::String {
+    get
+  }
+}
+public struct CandidateInsight : Swift::Equatable, Swift::Sendable {
+  public let candidate: YehuGoKit::AICandidateMove
+  public let pointsLost: Swift::Double
+  public let winRateLostPercent: Swift::Double
+  public let visitShare: Swift::Double
+  public let priorRank: Swift::Int?
+  public let humanPriorRank: Swift::Int?
+  public let tag: YehuGoKit::CandidateInsightTag
+  public let lossTier: YehuGoKit::CandidateLossTier
+  public let pvSupport: YehuGoKit::PVSupportLevel
+  public let pvStepConfidences: [Swift::Double]
+  public let shortExplanation: Swift::String
+  public init(candidate: YehuGoKit::AICandidateMove, pointsLost: Swift::Double, winRateLostPercent: Swift::Double, visitShare: Swift::Double, priorRank: Swift::Int?, humanPriorRank: Swift::Int?, tag: YehuGoKit::CandidateInsightTag, lossTier: YehuGoKit::CandidateLossTier, pvSupport: YehuGoKit::PVSupportLevel, pvStepConfidences: [Swift::Double], shortExplanation: Swift::String)
+  public static func == (a: YehuGoKit::CandidateInsight, b: YehuGoKit::CandidateInsight) -> Swift::Bool
+}
+public enum CandidateInsightAnalyzer {
+  public static func analyze(_ result: YehuGoKit::LocalKataGoAnalysisResult) -> [YehuGoKit::CandidateInsight]
+  public static func analyze(candidates: [YehuGoKit::AICandidateMove], currentPlayer: YehuGoKit::GoStoneColor, rootVisits: Swift::Int, policyGrid: [[Swift::Double]]? = nil, passPolicy: Swift::Double? = nil, humanPolicyGrid: [[Swift::Double]]? = nil) -> [YehuGoKit::CandidateInsight]
+}
+public enum FSRSRating : Swift::Int, Swift::Codable, Swift::CaseIterable, Swift::Sendable {
+  case again
+  case hard
+  case good
+  case easy
+  public var displayName: Swift::String {
+    get
+  }
+  public var shortName: Swift::String {
+    get
+  }
+  public init?(rawValue: Swift::Int)
+  public typealias AllCases = [YehuGoKit::FSRSRating]
+  public typealias RawValue = Swift::Int
+  nonisolated public static var allCases: [YehuGoKit::FSRSRating] {
+    get
+  }
+  public var rawValue: Swift::Int {
+    get
+  }
+}
+public struct FSRSCardState : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public var stability: Swift::Double
+  public var difficulty: Swift::Double
+  public var reps: Swift::Int
+  public var lapses: Swift::Int
+  public var lastReviewDate: Foundation::Date?
+  public var dueDate: Foundation::Date
+  public init(stability: Swift::Double = 0.0, difficulty: Swift::Double = 5.0, reps: Swift::Int = 0, lapses: Swift::Int = 0, lastReviewDate: Foundation::Date? = nil, dueDate: Foundation::Date = Date())
+  public func isDue(at date: Foundation::Date = Date()) -> Swift::Bool
+  public var isMastered: Swift::Bool {
+    get
+  }
+  public static func == (a: YehuGoKit::FSRSCardState, b: YehuGoKit::FSRSCardState) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct FSRSSchedulingResult : Swift::Equatable, Swift::Sendable {
+  public let nextState: YehuGoKit::FSRSCardState
+  public let scheduledIntervalDays: Swift::Double
+  public let retrievabilityBefore: Swift::Double
+  public init(nextState: YehuGoKit::FSRSCardState, scheduledIntervalDays: Swift::Double, retrievabilityBefore: Swift::Double)
+  public var formattedIntervalText: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::FSRSSchedulingResult, b: YehuGoKit::FSRSSchedulingResult) -> Swift::Bool
+}
+public enum FSRSScheduler {
+  public static let defaultWeights: [Swift::Double]
+  public static let decay: Swift::Double
+  public static let factor: Swift::Double
+  public static func retrievability(elapsedDays: Swift::Double, stability: Swift::Double) -> Swift::Double
+  public static func nextInterval(stability: Swift::Double, requestRetention: Swift::Double = 0.90, maximumIntervalDays: Swift::Double = 3650.0) -> Swift::Double
+  public static func review(card: YehuGoKit::FSRSCardState, rating: YehuGoKit::FSRSRating, now: Foundation::Date = Date(), requestRetention: Swift::Double = 0.90, maximumIntervalDays: Swift::Double = 3650.0, weights: [Swift::Double] = defaultWeights) -> YehuGoKit::FSRSSchedulingResult
+  public static func previewIntervals(for card: YehuGoKit::FSRSCardState, now: Foundation::Date = Date(), requestRetention: Swift::Double = 0.90) -> [YehuGoKit::FSRSRating : YehuGoKit::FSRSSchedulingResult]
+}
 public struct GoAnalysisPosition : Swift::Equatable, Swift::Sendable {
   public let boardSize: Swift::Int
   public let rules: YehuGoKit::KataGoRuleSet
@@ -308,10 +424,19 @@ public struct GoAnalysisPosition : Swift::Equatable, Swift::Sendable {
   public let setupWhite: [YehuGoKit::GoBoardPoint]
   public let moves: [YehuGoKit::GoMove]
   public let initialPlayer: YehuGoKit::GoStoneColor
-  public init(boardSize: Swift::Int, rules: YehuGoKit::KataGoRuleSet, komi: Swift::Double, setupBlack: [YehuGoKit::GoBoardPoint] = [], setupWhite: [YehuGoKit::GoBoardPoint] = [], moves: [YehuGoKit::GoMove], initialPlayer: YehuGoKit::GoStoneColor? = nil)
+  public let initialBlackCaptures: Swift::Int
+  public let initialWhiteCaptures: Swift::Int
+  public init(boardSize: Swift::Int, rules: YehuGoKit::KataGoRuleSet, komi: Swift::Double, setupBlack: [YehuGoKit::GoBoardPoint] = [], setupWhite: [YehuGoKit::GoBoardPoint] = [], moves: [YehuGoKit::GoMove], initialPlayer: YehuGoKit::GoStoneColor? = nil, initialBlackCaptures: Swift::Int = 0, initialWhiteCaptures: Swift::Int = 0)
   public init(sgf: YehuGoKit::SGFGame, bookKomi: Swift::Int? = nil, fallbackRules: YehuGoKit::KataGoRuleSet = .chinese)
+  public static func fromEditedBoard(boardSize: Swift::Int, rules: YehuGoKit::KataGoRuleSet, komi: Swift::Double, grid: [[YehuGoKit::GoStoneColor?]], blackCaptures: Swift::Int, whiteCaptures: Swift::Int, nextPlayer: YehuGoKit::GoStoneColor) -> YehuGoKit::GoAnalysisPosition
   public init(snapshot: YehuGoKit::LiveGameSnapshot, fallbackRules: YehuGoKit::KataGoRuleSet = .chinese, fallbackKomi: Swift::Double? = nil)
   public var nextPlayer: YehuGoKit::GoStoneColor {
+    get
+  }
+  public var capturedBalanceAdjustment: Swift::Int {
+    get
+  }
+  public var effectiveAnalysisKomi: Swift::Double {
     get
   }
   public func prefix(_ turn: Swift::Int) -> YehuGoKit::GoAnalysisPosition
@@ -323,7 +448,7 @@ public struct GoAnalysisPosition : Swift::Equatable, Swift::Sendable {
   public static func == (a: YehuGoKit::GoAnalysisPosition, b: YehuGoKit::GoAnalysisPosition) -> Swift::Bool
 }
 extension YehuGoKit::LocalKataGoAnalysisEngine {
-  public func analyzePosition(_ position: YehuGoKit::GoAnalysisPosition, maxVisits: Swift::Int, maxTimeSeconds: Swift::Double? = nil, includeOwnershipStdev: Swift::Bool, detailed: Swift::Bool = true, reportDuringSearchEvery: Swift::Double? = nil, priority: Swift::Int, allowMoves: [YehuGoKit::KataGoMoveFilter] = [], onUpdate: (@Sendable (YehuGoKit::LocalKataGoAnalysisResult) -> Swift::Void)? = nil) async throws -> YehuGoKit::LocalKataGoAnalysisResult
+  public func analyzePosition(_ position: YehuGoKit::GoAnalysisPosition, maxVisits: Swift::Int, maxTimeSeconds: Swift::Double? = nil, includeOwnershipStdev: Swift::Bool, detailed: Swift::Bool = true, reportDuringSearchEvery: Swift::Double? = nil, priority: Swift::Int, allowMoves: [YehuGoKit::KataGoMoveFilter] = [], avoidMoves: [YehuGoKit::KataGoMoveFilter] = [], ignorePreRootHistory: Swift::Bool? = nil, deduplicationKey: Swift::String? = nil, supersedeGroup: Swift::String? = nil, onUpdate: (@Sendable (YehuGoKit::LocalKataGoAnalysisResult) -> Swift::Void)? = nil) async throws -> YehuGoKit::LocalKataGoAnalysisResult
 }
 extension YehuGoKit::GoBoardEngine {
   public static func implicitHandicapPoints(boardSize: Swift::Int, count: Swift::Int, moves: [YehuGoKit::GoMove]) -> [YehuGoKit::GoBoardPoint]
@@ -460,15 +585,222 @@ public struct GoDualClock : Swift::Equatable, Swift::Sendable {
   public mutating func reset()
   public static func == (a: YehuGoKit::GoDualClock, b: YehuGoKit::GoDualClock) -> Swift::Bool
 }
-@_hasMissingDesignatedInitializers final public class KataGoManagedProcessRegistry : @unchecked Swift::Sendable {
-  public static let shared: YehuGoKit::KataGoManagedProcessRegistry
-  final public func register(pid: Swift::Int32)
-  final public func unregister(pid: Swift::Int32)
-  final public func registerTempFile(_ url: Foundation::URL)
-  final public func unregisterTempFile(_ url: Foundation::URL)
-  final public func activeProcessIDs() -> [Swift::Int32]
-  final public func terminateAllSynchronously(graceMilliseconds: Swift::Int = 250)
+public struct HumanSLRankAnchor : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public let profileName: Swift::String
+  public let displayLabel: Swift::String
+  public let numericRank: Swift::Double
+  public init(profileName: Swift::String, displayLabel: Swift::String, numericRank: Swift::Double)
+  public static let standardAnchors: [YehuGoKit::HumanSLRankAnchor]
+  public static func formatDiscreteRank(_ value: Swift::Double) -> Swift::String
+  public static func formatContinuousRank(_ value: Swift::Double) -> Swift::String
+  public static func == (a: YehuGoKit::HumanSLRankAnchor, b: YehuGoKit::HumanSLRankAnchor) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct HumanSLAnchorLikelihood : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public let anchor: YehuGoKit::HumanSLRankAnchor
+  public let totalLogLikelihood: Swift::Double
+  public let averageLogLikelihood: Swift::Double
+  public let moveCount: Swift::Int
+  public let posteriorWeight: Swift::Double
+  public init(anchor: YehuGoKit::HumanSLRankAnchor, totalLogLikelihood: Swift::Double, averageLogLikelihood: Swift::Double, moveCount: Swift::Int, posteriorWeight: Swift::Double)
+  public static func == (a: YehuGoKit::HumanSLAnchorLikelihood, b: YehuGoKit::HumanSLAnchorLikelihood) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct HumanSLPhaseRankEstimate : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public let estimatedRank: Swift::Double
+  public let confidenceHalfWidth: Swift::Double
+  public let moveCount: Swift::Int
+  public let topAnchorMatchRate: Swift::Double
+  public let anchorLikelihoods: [YehuGoKit::HumanSLAnchorLikelihood]
+  public init(estimatedRank: Swift::Double, confidenceHalfWidth: Swift::Double, moveCount: Swift::Int, topAnchorMatchRate: Swift::Double, anchorLikelihoods: [YehuGoKit::HumanSLAnchorLikelihood])
+  public var discreteRankLabel: Swift::String {
+    get
+  }
+  public var continuousRankLabel: Swift::String {
+    get
+  }
+  public var formattedSummary: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::HumanSLPhaseRankEstimate, b: YehuGoKit::HumanSLPhaseRankEstimate) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct HumanSLPlayerRankEstimate : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public let color: YehuGoKit::GoStoneColor
+  public let overall: YehuGoKit::HumanSLPhaseRankEstimate
+  public let opening: YehuGoKit::HumanSLPhaseRankEstimate?
+  public let middleGame: YehuGoKit::HumanSLPhaseRankEstimate?
+  public let endgame: YehuGoKit::HumanSLPhaseRankEstimate?
+  public init(color: YehuGoKit::GoStoneColor, overall: YehuGoKit::HumanSLPhaseRankEstimate, opening: YehuGoKit::HumanSLPhaseRankEstimate? = nil, middleGame: YehuGoKit::HumanSLPhaseRankEstimate? = nil, endgame: YehuGoKit::HumanSLPhaseRankEstimate? = nil)
+  public var compactLine: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::HumanSLPlayerRankEstimate, b: YehuGoKit::HumanSLPlayerRankEstimate) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct HumanSLGameRankEstimate : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public let boardSize: Swift::Int
+  public let evaluatedMoveCount: Swift::Int
+  public let anchorsUsed: [YehuGoKit::HumanSLRankAnchor]
+  public let black: YehuGoKit::HumanSLPlayerRankEstimate?
+  public let white: YehuGoKit::HumanSLPlayerRankEstimate?
+  public let evaluatedAt: Foundation::Date
+  public init(boardSize: Swift::Int, evaluatedMoveCount: Swift::Int, anchorsUsed: [YehuGoKit::HumanSLRankAnchor], black: YehuGoKit::HumanSLPlayerRankEstimate?, white: YehuGoKit::HumanSLPlayerRankEstimate?, evaluatedAt: Foundation::Date = Date())
+  public var summaryBannerText: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::HumanSLGameRankEstimate, b: YehuGoKit::HumanSLGameRankEstimate) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct HumanSLRankEstimationProgress : Swift::Equatable, Swift::Sendable {
+  public let completedAnchors: Swift::Int
+  public let totalAnchors: Swift::Int
+  public let currentAnchorLabel: Swift::String
+  public init(completedAnchors: Swift::Int, totalAnchors: Swift::Int, currentAnchorLabel: Swift::String)
+  public var fraction: Swift::Double {
+    get
+  }
+  public static func == (a: YehuGoKit::HumanSLRankEstimationProgress, b: YehuGoKit::HumanSLRankEstimationProgress) -> Swift::Bool
+}
+public struct HumanSLRankHistoryRecord : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public let gameKey: Swift::String
+  public let date: Foundation::Date
+  public let color: YehuGoKit::GoStoneColor
+  public let estimatedRank: Swift::Double
+  public let confidenceHalfWidth: Swift::Double
+  public let openingRank: Swift::Double?
+  public let middleGameRank: Swift::Double?
+  public let endgameRank: Swift::Double?
+  public let moveCount: Swift::Int
+  public init(gameKey: Swift::String, date: Foundation::Date = Date(), color: YehuGoKit::GoStoneColor, estimatedRank: Swift::Double, confidenceHalfWidth: Swift::Double, openingRank: Swift::Double? = nil, middleGameRank: Swift::Double? = nil, endgameRank: Swift::Double? = nil, moveCount: Swift::Int)
+  public static func == (a: YehuGoKit::HumanSLRankHistoryRecord, b: YehuGoKit::HumanSLRankHistoryRecord) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct HumanSLRankTrendSummary : Swift::Equatable, Swift::Sendable {
+  public let sampleCount: Swift::Int
+  public let averageRank: Swift::Double
+  public let latestRank: Swift::Double
+  public let deltaRank: Swift::Double
+  public init(sampleCount: Swift::Int, averageRank: Swift::Double, latestRank: Swift::Double, deltaRank: Swift::Double)
+  public var formattedSummary: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::HumanSLRankTrendSummary, b: YehuGoKit::HumanSLRankTrendSummary) -> Swift::Bool
+}
+public enum HumanSLRankEstimator {
+  public static let probabilityFloor: Swift::Double
+  public struct MovePolicyObservation : Swift::Equatable, Swift::Sendable {
+    public let turnIndex: Swift::Int
+    public let color: YehuGoKit::GoStoneColor
+    public let probability: Swift::Double
+    public init(turnIndex: Swift::Int, color: YehuGoKit::GoStoneColor, probability: Swift::Double)
+    public static func == (a: YehuGoKit::HumanSLRankEstimator.YehuGoKit::MovePolicyObservation, b: YehuGoKit::HumanSLRankEstimator.YehuGoKit::MovePolicyObservation) -> Swift::Bool
+  }
+  public static func estimateGame(engine: YehuGoKit::LocalKataGoAnalysisEngine, position: YehuGoKit::GoAnalysisPosition, anchors: [YehuGoKit::HumanSLRankAnchor] = HumanSLRankAnchor.standardAnchors, maxEvaluatedTurns: Swift::Int = 220, priority: Swift::Int = -2, onProgress: (@Sendable (YehuGoKit::HumanSLRankEstimationProgress) -> Swift::Void)? = nil) async throws -> YehuGoKit::HumanSLGameRankEstimate
+  public static func estimateFromObservations(boardSize: Swift::Int, anchors: [YehuGoKit::HumanSLRankAnchor], observationsByAnchor: [[YehuGoKit::HumanSLRankEstimator.YehuGoKit::MovePolicyObservation]]) -> YehuGoKit::HumanSLGameRankEstimate
+  public static func fitMLEPhaseEstimate(anchors: [YehuGoKit::HumanSLRankAnchor], totalLogLikelihoods: [Swift::Double], moveCount: Swift::Int) -> YehuGoKit::HumanSLPhaseRankEstimate?
+  public static func computeTrend(from records: [YehuGoKit::HumanSLRankHistoryRecord], window: Swift::Int = 10) -> YehuGoKit::HumanSLRankTrendSummary?
+}
+public struct LocalKataGoAnalysisResult : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public let queryID: Swift::String
+  public let turnNumber: Swift::Int
+  public let boardSize: Swift::Int
+  public let currentPlayer: YehuGoKit::GoStoneColor
+  public let blackWinRatePercent: Swift::Double
+  public var whiteWinRatePercent: Swift::Double {
+    get
+  }
+  public let blackScoreLead: Swift::Double
+  public let visits: Swift::Int
+  public var rootVisits: Swift::Int {
+    get
+  }
+  public let candidates: [YehuGoKit::AICandidateMove]
+  public let ownershipGrid: [[Swift::Double]]?
+  public let isDuringSearch: Swift::Bool
+  public let scoreStdev: Swift::Double?
+  public let utility: Swift::Double?
+  public let humanWinRatePercent: Swift::Double?
+  public let humanScoreLead: Swift::Double?
+  public let humanScoreStdev: Swift::Double?
+  public let policyGrid: [[Swift::Double]]?
+  public let passPolicy: Swift::Double?
+  public let humanPolicyGrid: [[Swift::Double]]?
+  public let ownershipStdevGrid: [[Swift::Double]]?
+  public init(queryID: Swift::String, turnNumber: Swift::Int, boardSize: Swift::Int, currentPlayer: YehuGoKit::GoStoneColor, blackWinRatePercent: Swift::Double, blackScoreLead: Swift::Double, visits: Swift::Int, candidates: [YehuGoKit::AICandidateMove], ownershipGrid: [[Swift::Double]]?, isDuringSearch: Swift::Bool = false, scoreStdev: Swift::Double? = nil, utility: Swift::Double? = nil, humanWinRatePercent: Swift::Double? = nil, humanScoreLead: Swift::Double? = nil, humanScoreStdev: Swift::Double? = nil, policyGrid: [[Swift::Double]]? = nil, passPolicy: Swift::Double? = nil, humanPolicyGrid: [[Swift::Double]]? = nil, ownershipStdevGrid: [[Swift::Double]]? = nil)
+  public func territoryOverlay(threshold: Swift::Double = 0.55) -> [[YehuGoKit::GoStoneColor?]]?
+  public func deadStonePoints(on grid: [[YehuGoKit::GoStoneColor?]], threshold: Swift::Double = 0.65) -> [YehuGoKit::GoBoardPoint]
+  public func estimatedFinalScore(on grid: [[YehuGoKit::GoStoneColor?]], deadThreshold: Swift::Double = 0.65) -> YehuGoKit::KataGoFinalScoreResult
+  public var summaryText: Swift::String {
+    get
+  }
+  public static func parseAnalysisJSONLine(_ line: Swift::String, boardSize: Swift::Int, maxCandidates: Swift::Int = 6, minVisitRatio: Swift::Double = 0.0) throws -> YehuGoKit::LocalKataGoAnalysisResult
+  public static func == (a: YehuGoKit::LocalKataGoAnalysisResult, b: YehuGoKit::LocalKataGoAnalysisResult) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public enum KataGoEngineLifecycleState : Swift::Equatable, Swift::Sendable {
+  case stopped
+  case starting
+  case tuning(step: Swift::String, completed: Swift::Int?, total: Swift::Int?)
+  case warming
+  case ready
+  case reconnecting(attempt: Swift::Int, maxAttempts: Swift::Int)
+  case failed(Swift::String)
+  public var isUsable: Swift::Bool {
+    get
+  }
+  public var isTransitioning: Swift::Bool {
+    get
+  }
+  public var displayBadgeText: Swift::String {
+    get
+  }
+  public static func parseStderrProgress(_ line: Swift::String) -> YehuGoKit::KataGoEngineLifecycleState?
+  public static func == (a: YehuGoKit::KataGoEngineLifecycleState, b: YehuGoKit::KataGoEngineLifecycleState) -> Swift::Bool
+}
+public enum KataGoAnalysisTransportEvent : Swift::Sendable {
+  case stdoutLine(Swift::String)
+  case stderrLine(Swift::String)
+  case lifecycleChanged(YehuGoKit::KataGoEngineLifecycleState)
+  case disconnected(Swift::String)
+}
+public protocol KataGoAnalysisTransport : Swift::Sendable {
+  var displayName: Swift::String { get }
+  var isRemote: Swift::Bool { get }
+  func start(config: YehuGoKit::LocalKataGoConfig) async throws
+  func sendJSONLine(_ lineData: Foundation::Data) async throws
+  func stop() async
+  func isConnected() async -> Swift::Bool
+  func processIdentifier() async -> Swift::Int32?
+  func events() -> _Concurrency::AsyncStream<YehuGoKit::KataGoAnalysisTransportEvent>
+}
+final public class KataGoTransportEventBroadcaster : @unchecked Swift::Sendable {
+  public init()
+  final public func makeStream() -> _Concurrency::AsyncStream<YehuGoKit::KataGoAnalysisTransportEvent>
+  final public func yield(_ event: YehuGoKit::KataGoAnalysisTransportEvent)
   @objc deinit
+}
+public actor LocalProcessKataGoTransport : YehuGoKit::KataGoAnalysisTransport {
+  nonisolated final public let displayName: Swift::String
+  nonisolated final public let isRemote: Swift::Bool
+  public init()
+  nonisolated public func events() -> _Concurrency::AsyncStream<YehuGoKit::KataGoAnalysisTransportEvent>
+  public func isConnected() -> Swift::Bool
+  public func processIdentifier() -> Swift::Int32?
+  public func start(config: YehuGoKit::LocalKataGoConfig) throws
+  public func sendJSONLine(_ lineData: Foundation::Data) throws
+  public func stop()
+  @objc deinit
+  @_semantics("defaultActor") nonisolated final public var unownedExecutor: _Concurrency::UnownedSerialExecutor {
+    get
+  }
 }
 public enum KataGoComputeBackendMode : Swift::String, Swift::Codable, Swift::Equatable, Swift::CaseIterable, Swift::Sendable {
   case defaultAuto
@@ -519,6 +851,9 @@ public enum KataGoRuleSet : Swift::String, Swift::Codable, Swift::Equatable, Swi
   case newZealand
   case stoneScoring
   public var allowsMultiStoneSuicide: Swift::Bool {
+    get
+  }
+  public var usesTerritoryScoring: Swift::Bool {
     get
   }
   public var displayName: Swift::String {
@@ -574,7 +909,14 @@ public enum KataGoHumanSLProfilePreset : Swift::String, Swift::Codable, Swift::E
   case rank9d
   case preaz5k
   case preaz3d
+  case pro1920
+  case pro1950
+  case pro1970
   case pro1980
+  case pro1990
+  case pro2000
+  case pro2010
+  case pro2020
   case pro2023
   public var displayName: Swift::String {
     get
@@ -606,9 +948,13 @@ public struct KataGoEngineRuntimeStatus : Swift::Equatable, Swift::Sendable {
   public let analysisPID: Swift::Int32?
   public let gtpRunning: Swift::Bool
   public let gtpPID: Swift::Int32?
+  public let quickScanRunning: Swift::Bool
+  public let quickScanPID: Swift::Int32?
   public let modelName: Swift::String
   public let humanModelName: Swift::String?
-  public init(isConfigured: Swift::Bool, analysisRunning: Swift::Bool, analysisPID: Swift::Int32?, gtpRunning: Swift::Bool, gtpPID: Swift::Int32?, modelName: Swift::String, humanModelName: Swift::String?)
+  public let quickScanModelName: Swift::String?
+  public let lifecycleState: YehuGoKit::KataGoEngineLifecycleState
+  public init(isConfigured: Swift::Bool, analysisRunning: Swift::Bool, analysisPID: Swift::Int32?, gtpRunning: Swift::Bool, gtpPID: Swift::Int32?, modelName: Swift::String, humanModelName: Swift::String?, lifecycleState: YehuGoKit::KataGoEngineLifecycleState? = nil, quickScanRunning: Swift::Bool = false, quickScanPID: Swift::Int32? = nil, quickScanModelName: Swift::String? = nil)
   public var anyProcessRunning: Swift::Bool {
     get
   }
@@ -673,6 +1019,7 @@ public struct LocalKataGoConfig : Swift::Codable, Swift::Equatable, Swift::Senda
   public var binaryPath: Swift::String
   public var modelPath: Swift::String
   public var humanModelPath: Swift::String
+  public var quickScanModelPath: Swift::String
   public var useExternalConfigFiles: Swift::Bool
   public var analysisConfigPath: Swift::String
   public var gtpConfigPath: Swift::String
@@ -688,6 +1035,10 @@ public struct LocalKataGoConfig : Swift::Codable, Swift::Equatable, Swift::Senda
   public var autoStepMaxVisits: Swift::Int
   public var fullScanMaxVisits: Swift::Int
   public var fullScanStrideMode: YehuGoKit::KataGoFullScanStrideMode
+  public var enableTwoStageFullScan: Swift::Bool
+  public var quickScanCoarseVisits: Swift::Int
+  public var twoStageBlunderThresholdPoints: Swift::Double
+  public var twoStageDeepRevisitMaxCount: Swift::Int
   public var maxTimeSeconds: Swift::Double
   public var wideRootNoise: Swift::Double
   public var rules: Swift::String
@@ -709,9 +1060,13 @@ public struct LocalKataGoConfig : Swift::Codable, Swift::Equatable, Swift::Senda
   public var useSingleEngineForPlay: Swift::Bool
   public var playoutDoublingAdvantage: Swift::Double
   public var streamingReportIntervalSeconds: Swift::Double
+  public var firstReportDelaySeconds: Swift::Double
+  public var enableAutoWarmup: Swift::Bool
   public var ponderMaxVisits: Swift::Int
   public var includePolicyInAnalysis: Swift::Bool
-  public init(binaryPath: Swift::String = "", modelPath: Swift::String = "", humanModelPath: Swift::String = "", useExternalConfigFiles: Swift::Bool = false, analysisConfigPath: Swift::String = "", gtpConfigPath: Swift::String = "", customOverrideConfig: Swift::String = "", preset: YehuGoKit::KataGoPerformancePreset = .balanced, computeBackend: YehuGoKit::KataGoComputeBackendMode = .metalGPU, numAnalysisThreads: Swift::Int = 2, numSearchThreads: Swift::Int = 8, nnMaxBatchSize: Swift::Int = 32, nnCacheSizePowerOfTwo: Swift::Int = 22, useEvalCache: Swift::Bool = true, maxVisits: Swift::Int = 300, autoStepMaxVisits: Swift::Int = 100, fullScanMaxVisits: Swift::Int = 60, fullScanStrideMode: YehuGoKit::KataGoFullScanStrideMode = .adaptive, maxTimeSeconds: Swift::Double = 0.0, wideRootNoise: Swift::Double = 0.04, rules: Swift::String = "chinese", defaultKomi: Swift::Double = 7.5, autoSyncKomiWithRules: Swift::Bool = true, conservativePass: Swift::Bool = true, preventCleanupPhase: Swift::Bool = true, maxCandidateCount: Swift::Int = 6, minCandidateVisitRatio: Swift::Double = 0.015, pvMaxLength: Swift::Int = 10, ownershipThreshold: Swift::Double = 0.55, gtpMaxVisits: Swift::Int = 160, gtpMaxTimeSeconds: Swift::Double = 0.0, gtpAllowResignation: Swift::Bool = true, gtpResignThresholdPercent: Swift::Double = 5.0, gtpMoveDelaySeconds: Swift::Double = 0.25, gtpHandicapStones: Swift::Int = 0, humanSLProfile: Swift::String = "", useSingleEngineForPlay: Swift::Bool = true, playoutDoublingAdvantage: Swift::Double = 0.0, streamingReportIntervalSeconds: Swift::Double = 0.25, ponderMaxVisits: Swift::Int = 5000, includePolicyInAnalysis: Swift::Bool = true)
+  public var opponentConfig: YehuGoKit::KataGoOpponentConfig
+  public var remoteConfig: YehuGoKit::KataGoRemoteConfig
+  public init(binaryPath: Swift::String = "", modelPath: Swift::String = "", humanModelPath: Swift::String = "", quickScanModelPath: Swift::String = "", useExternalConfigFiles: Swift::Bool = false, analysisConfigPath: Swift::String = "", gtpConfigPath: Swift::String = "", customOverrideConfig: Swift::String = "", preset: YehuGoKit::KataGoPerformancePreset = .balanced, computeBackend: YehuGoKit::KataGoComputeBackendMode = .metalGPU, numAnalysisThreads: Swift::Int = 2, numSearchThreads: Swift::Int = 8, nnMaxBatchSize: Swift::Int = 32, nnCacheSizePowerOfTwo: Swift::Int = 22, useEvalCache: Swift::Bool = true, maxVisits: Swift::Int = 300, autoStepMaxVisits: Swift::Int = 100, fullScanMaxVisits: Swift::Int = 60, fullScanStrideMode: YehuGoKit::KataGoFullScanStrideMode = .adaptive, enableTwoStageFullScan: Swift::Bool = true, quickScanCoarseVisits: Swift::Int = 24, twoStageBlunderThresholdPoints: Swift::Double = 2.0, twoStageDeepRevisitMaxCount: Swift::Int = 16, maxTimeSeconds: Swift::Double = 0.0, wideRootNoise: Swift::Double = 0.04, rules: Swift::String = "chinese", defaultKomi: Swift::Double = 7.5, autoSyncKomiWithRules: Swift::Bool = true, conservativePass: Swift::Bool = true, preventCleanupPhase: Swift::Bool = true, maxCandidateCount: Swift::Int = 6, minCandidateVisitRatio: Swift::Double = 0.015, pvMaxLength: Swift::Int = 10, ownershipThreshold: Swift::Double = 0.55, gtpMaxVisits: Swift::Int = 160, gtpMaxTimeSeconds: Swift::Double = 0.0, gtpAllowResignation: Swift::Bool = true, gtpResignThresholdPercent: Swift::Double = 5.0, gtpMoveDelaySeconds: Swift::Double = 0.25, gtpHandicapStones: Swift::Int = 0, humanSLProfile: Swift::String = "", useSingleEngineForPlay: Swift::Bool = true, playoutDoublingAdvantage: Swift::Double = 0.0, streamingReportIntervalSeconds: Swift::Double = 0.25, firstReportDelaySeconds: Swift::Double = 0.05, enableAutoWarmup: Swift::Bool = true, ponderMaxVisits: Swift::Int = 5000, includePolicyInAnalysis: Swift::Bool = true, opponentConfig: YehuGoKit::KataGoOpponentConfig = KataGoOpponentConfig(), remoteConfig: YehuGoKit::KataGoRemoteConfig = KataGoRemoteConfig())
   public init(from decoder: any Swift::Decoder) throws
   public var isBinaryAvailable: Swift::Bool {
     get
@@ -722,6 +1077,13 @@ public struct LocalKataGoConfig : Swift::Codable, Swift::Equatable, Swift::Senda
   public var isHumanModelAvailable: Swift::Bool {
     get
   }
+  public var isQuickScanModelAvailable: Swift::Bool {
+    get
+  }
+  public var activeQuickScanModelFileName: Swift::String? {
+    get
+  }
+  public func makingQuickScanConfig() -> YehuGoKit::LocalKataGoConfig?
   public var isReadyForAnalysis: Swift::Bool {
     get
   }
@@ -743,60 +1105,193 @@ public struct LocalKataGoConfig : Swift::Codable, Swift::Equatable, Swift::Senda
   public static func == (a: YehuGoKit::LocalKataGoConfig, b: YehuGoKit::LocalKataGoConfig) -> Swift::Bool
   public func encode(to encoder: any Swift::Encoder) throws
 }
-public struct LocalKataGoAnalysisResult : Swift::Codable, Swift::Equatable, Swift::Sendable {
-  public let queryID: Swift::String
+public enum KataGoAnalysisPriorityLane : Swift::Int, Swift::Equatable, Swift::Sendable {
+  case interactiveDeep
+  case interactiveStep
+  case ponder
+  case stage2DeepRevisit
+  case backgroundQueue
+  case coarseFullScan
+  public init?(rawValue: Swift::Int)
+  public typealias RawValue = Swift::Int
+  public var rawValue: Swift::Int {
+    get
+  }
+}
+public enum KataGoTwoStageScanStage : Swift::String, Swift::Equatable, Swift::Sendable {
+  case coarseSweep
+  case deepRevisit
+  public init?(rawValue: Swift::String)
+  public typealias RawValue = Swift::String
+  public var rawValue: Swift::String {
+    get
+  }
+}
+public struct KataGoTwoStageScanProgress : Swift::Equatable, Swift::Sendable {
+  public let stage: YehuGoKit::KataGoTwoStageScanStage
+  public let stageCompleted: Swift::Int
+  public let stageTotal: Swift::Int
   public let turnNumber: Swift::Int
-  public let boardSize: Swift::Int
-  public let currentPlayer: YehuGoKit::GoStoneColor
-  public let blackWinRatePercent: Swift::Double
-  public var whiteWinRatePercent: Swift::Double {
+  public let usedQuickScanEngine: Swift::Bool
+  public init(stage: YehuGoKit::KataGoTwoStageScanStage, stageCompleted: Swift::Int, stageTotal: Swift::Int, turnNumber: Swift::Int, usedQuickScanEngine: Swift::Bool)
+  public static func == (a: YehuGoKit::KataGoTwoStageScanProgress, b: YehuGoKit::KataGoTwoStageScanProgress) -> Swift::Bool
+}
+public struct KataGoTwoStageScanResult : Swift::Equatable, Swift::Sendable {
+  public let resultsByTurn: [Swift::Int : YehuGoKit::LocalKataGoAnalysisResult]
+  public let deepRevisitedTurns: [Swift::Int]
+  public let usedQuickScanEngine: Swift::Bool
+  public init(resultsByTurn: [Swift::Int : YehuGoKit::LocalKataGoAnalysisResult], deepRevisitedTurns: [Swift::Int], usedQuickScanEngine: Swift::Bool)
+  public static func == (a: YehuGoKit::KataGoTwoStageScanResult, b: YehuGoKit::KataGoTwoStageScanResult) -> Swift::Bool
+}
+public actor KataGoEngineHub {
+  final public let primaryEngine: YehuGoKit::LocalKataGoAnalysisEngine
+  public init(primaryEngine: YehuGoKit::LocalKataGoAnalysisEngine, config: YehuGoKit::LocalKataGoConfig = LocalKataGoConfig(), quickScanIdleTimeoutSeconds: Swift::Double = 90.0, quickScanTransportFactory: (@Sendable () -> any YehuGoKit::KataGoAnalysisTransport)? = nil)
+  public init(config: YehuGoKit::LocalKataGoConfig = LocalKataGoConfig(), quickScanIdleTimeoutSeconds: Swift::Double = 90.0, quickScanTransportFactory: (@Sendable () -> any YehuGoKit::KataGoAnalysisTransport)? = nil)
+  @objc deinit
+  public func currentConfig() -> YehuGoKit::LocalKataGoConfig
+  public static func makeTransport(for remoteConfig: YehuGoKit::KataGoRemoteConfig) -> (any YehuGoKit::KataGoAnalysisTransport)?
+  public static func probeRemote(_ remoteConfig: YehuGoKit::KataGoRemoteConfig) async -> YehuGoKit::KataGoRemoteProbeResult
+  public func applyTransportConfiguration(_ targetConfig: YehuGoKit::LocalKataGoConfig? = nil) async
+  public func updateConfig(_ newConfig: YehuGoKit::LocalKataGoConfig) async
+  public func isQuickScanConfigured() -> Swift::Bool
+  public func isQuickScanRunning() async -> Swift::Bool
+  public func quickScanPID() async -> Swift::Int32?
+  public func stopQuickScan() async
+  public func stopAll() async
+  public func beginInteractiveWork() -> Foundation::UUID
+  public func endInteractiveWork(_ token: Foundation::UUID)
+  public func waitUntilGPUAvailableForBackground() async
+  public func resolveEngineForCoarseScan() -> (engine: YehuGoKit::LocalKataGoAnalysisEngine, isQuickScan: Swift::Bool)
+  public static func identifyDeepRevisitTurns(resultsByTurn: [Swift::Int : YehuGoKit::LocalKataGoAnalysisResult], moves: [YehuGoKit::GoMove], scoreLossThreshold: Swift::Double = 2.0, winRateDropThreshold: Swift::Double = 5.0, maxTargets: Swift::Int = 16) -> [Swift::Int]
+  public func runTwoStageFullScan(line: YehuGoKit::GoAnalysisPosition, turns: [Swift::Int], coarseVisits: Swift::Int, deepVisits: Swift::Int, enableTwoStage: Swift::Bool = true, blunderScoreThreshold: Swift::Double = 2.0, maxDeepRevisitTurns: Swift::Int = 16, useDiskCache: Swift::Bool = true, chunkSize: Swift::Int = 16, onTurn: (@Sendable (YehuGoKit::LocalKataGoAnalysisResult, YehuGoKit::KataGoTwoStageScanProgress) -> Swift::Void)? = nil) async throws -> YehuGoKit::KataGoTwoStageScanResult
+  @_semantics("defaultActor") nonisolated final public var unownedExecutor: _Concurrency::UnownedSerialExecutor {
     get
   }
-  public let blackScoreLead: Swift::Double
-  public let visits: Swift::Int
-  public var rootVisits: Swift::Int {
+}
+public enum KataGoOpponentMode : Swift::String, Swift::Codable, Swift::CaseIterable, Swift::Sendable {
+  case fullStrength
+  case humanSL
+  case scoreLoss
+  case calibratedRank
+  case jigo
+  case settleStones
+  case territorial
+  case influence
+  public var displayName: Swift::String {
     get
   }
-  public let candidates: [YehuGoKit::AICandidateMove]
-  public let ownershipGrid: [[Swift::Double]]?
-  public let isDuringSearch: Swift::Bool
-  public let scoreStdev: Swift::Double?
-  public let utility: Swift::Double?
-  public let humanWinRatePercent: Swift::Double?
-  public let humanScoreLead: Swift::Double?
-  public let humanScoreStdev: Swift::Double?
-  public let policyGrid: [[Swift::Double]]?
-  public let passPolicy: Swift::Double?
-  public let humanPolicyGrid: [[Swift::Double]]?
-  public let ownershipStdevGrid: [[Swift::Double]]?
-  public init(queryID: Swift::String, turnNumber: Swift::Int, boardSize: Swift::Int, currentPlayer: YehuGoKit::GoStoneColor, blackWinRatePercent: Swift::Double, blackScoreLead: Swift::Double, visits: Swift::Int, candidates: [YehuGoKit::AICandidateMove], ownershipGrid: [[Swift::Double]]?, isDuringSearch: Swift::Bool = false, scoreStdev: Swift::Double? = nil, utility: Swift::Double? = nil, humanWinRatePercent: Swift::Double? = nil, humanScoreLead: Swift::Double? = nil, humanScoreStdev: Swift::Double? = nil, policyGrid: [[Swift::Double]]? = nil, passPolicy: Swift::Double? = nil, humanPolicyGrid: [[Swift::Double]]? = nil, ownershipStdevGrid: [[Swift::Double]]? = nil)
-  public func territoryOverlay(threshold: Swift::Double = 0.55) -> [[YehuGoKit::GoStoneColor?]]?
-  public func deadStonePoints(on grid: [[YehuGoKit::GoStoneColor?]], threshold: Swift::Double = 0.65) -> [YehuGoKit::GoBoardPoint]
-  public func estimatedFinalScore(on grid: [[YehuGoKit::GoStoneColor?]], deadThreshold: Swift::Double = 0.65) -> YehuGoKit::KataGoFinalScoreResult
-  public var summaryText: Swift::String {
+  public var shortBadgeName: Swift::String {
     get
   }
-  public static func parseAnalysisJSONLine(_ line: Swift::String, boardSize: Swift::Int, maxCandidates: Swift::Int = 6, minVisitRatio: Swift::Double = 0.0) throws -> YehuGoKit::LocalKataGoAnalysisResult
-  public static func == (a: YehuGoKit::LocalKataGoAnalysisResult, b: YehuGoKit::LocalKataGoAnalysisResult) -> Swift::Bool
-  public func encode(to encoder: any Swift::Encoder) throws
+  public init?(rawValue: Swift::String)
+  public typealias AllCases = [YehuGoKit::KataGoOpponentMode]
+  public typealias RawValue = Swift::String
+  nonisolated public static var allCases: [YehuGoKit::KataGoOpponentMode] {
+    get
+  }
+  public var rawValue: Swift::String {
+    get
+  }
+}
+public struct KataGoOpponentConfig : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public var mode: YehuGoKit::KataGoOpponentMode
+  public var calibratedRankNumeric: Swift::Double
+  public var scoreLossStrength: Swift::Double
+  public var jigoTargetLead: Swift::Double
+  public var enableAutoHandicapPDA: Swift::Bool
+  public var enableAntiMirror: Swift::Bool
+  public var enableNaturalThinkDelay: Swift::Bool
+  public var naturalThinkDelayScale: Swift::Double
+  public var enableOwnershipSettledPass: Swift::Bool
+  public var resignConsecutiveTurns: Swift::Int
+  public var enableAutoRankAdjust: Swift::Bool
+  public init(mode: YehuGoKit::KataGoOpponentMode = .fullStrength, calibratedRankNumeric: Swift::Double = 1.0, scoreLossStrength: Swift::Double = 1.5, jigoTargetLead: Swift::Double = 0.5, enableAutoHandicapPDA: Swift::Bool = true, enableAntiMirror: Swift::Bool = true, enableNaturalThinkDelay: Swift::Bool = true, naturalThinkDelayScale: Swift::Double = 1.0, enableOwnershipSettledPass: Swift::Bool = true, resignConsecutiveTurns: Swift::Int = 3, enableAutoRankAdjust: Swift::Bool = false)
   public init(from decoder: any Swift::Decoder) throws
+  public var calibratedRankLabel: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::KataGoOpponentConfig, b: YehuGoKit::KataGoOpponentConfig) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+}
+public struct KataGoOpponentDecision : Swift::Equatable, Swift::Sendable {
+  public let point: YehuGoKit::GoBoardPoint?
+  public let rawVertex: Swift::String
+  public let analysis: YehuGoKit::LocalKataGoAnalysisResult
+  public let selectedCandidate: YehuGoKit::AICandidateMove?
+  public let strategySummary: Swift::String
+  public let recommendedDelaySeconds: Swift::Double
+  public let updatedLowWinrateStreak: Swift::Int
+  public let appliedPDA: Swift::Double
+  public init(point: YehuGoKit::GoBoardPoint?, rawVertex: Swift::String, analysis: YehuGoKit::LocalKataGoAnalysisResult, selectedCandidate: YehuGoKit::AICandidateMove?, strategySummary: Swift::String, recommendedDelaySeconds: Swift::Double, updatedLowWinrateStreak: Swift::Int, appliedPDA: Swift::Double)
+  public static func == (a: YehuGoKit::KataGoOpponentDecision, b: YehuGoKit::KataGoOpponentDecision) -> Swift::Bool
+}
+public enum KataGoOpponentStrategy {
+  public static func resolvedPDA(handicapStones: Swift::Int, aiColor: YehuGoKit::GoStoneColor, manualPDA: Swift::Double, enableAutoHandicapPDA: Swift::Bool) -> (pda: Swift::Double?, player: YehuGoKit::GoStoneColor?)
+  public static func expectedScoreLossScale(forRankNumeric rank: Swift::Double) -> Swift::Double
+  public static func computeNaturalThinkDelay(analysis: YehuGoKit::LocalKataGoAnalysisResult, baseDelaySeconds: Swift::Double, scale: Swift::Double, enabled: Swift::Bool) -> Swift::Double
+  public static func isBoardOwnershipSettled(analysis: YehuGoKit::LocalKataGoAnalysisResult, settledThreshold: Swift::Double = 0.85, minimumSettledRatio: Swift::Double = 0.94) -> Swift::Bool
+  public static func adjustedRankAfterGame(currentRankNumeric: Swift::Double, humanWon: Swift::Bool, step: Swift::Double = 0.5) -> Swift::Double
+  public static func selectOpponentMove(using engine: YehuGoKit::LocalKataGoAnalysisEngine, position: YehuGoKit::GoAnalysisPosition, for aiColor: YehuGoKit::GoStoneColor, config: YehuGoKit::LocalKataGoConfig, opponentConfig: YehuGoKit::KataGoOpponentConfig, lowWinrateStreak: Swift::Int) async throws -> YehuGoKit::KataGoOpponentDecision
+  public static func chooseMove(from analysis: YehuGoKit::LocalKataGoAnalysisResult, boardSize: Swift::Int, for aiColor: YehuGoKit::GoStoneColor, config: YehuGoKit::LocalKataGoConfig, opponentConfig: YehuGoKit::KataGoOpponentConfig, moveNumber: Swift::Int, lastMoveWasPass: Swift::Bool, lowWinrateStreak: Swift::Int, appliedPDA: Swift::Double = 0.0, randomUnit: Swift::Double? = nil) -> YehuGoKit::KataGoOpponentDecision
+}
+@_hasMissingDesignatedInitializers final public class KataGoManagedProcessRegistry : @unchecked Swift::Sendable {
+  public static let shared: YehuGoKit::KataGoManagedProcessRegistry
+  final public func register(pid: Swift::Int32)
+  final public func unregister(pid: Swift::Int32)
+  final public func registerTempFile(_ url: Foundation::URL)
+  final public func unregisterTempFile(_ url: Foundation::URL)
+  final public func activeProcessIDs() -> [Swift::Int32]
+  final public func terminateAllSynchronously(graceMilliseconds: Swift::Int = 250)
+  public static var defaultANECacheDirectoryURL: Foundation::URL {
+    get
+  }
+  public static func parseKataGoTempModelPID(fileName: Swift::String) -> Swift::Int32?
+  @discardableResult
+  final public func removeCoreMLTempArtifacts(forPID pid: Swift::Int32, tempRootURL: Foundation::URL = FileManager.default.temporaryDirectory) -> Swift::Int
+  final public func compiledCoreMLCacheStats(tempRootURL: Foundation::URL = FileManager.default.temporaryDirectory, aneCacheRootURL: Foundation::URL = KataGoManagedProcessRegistry.defaultANECacheDirectoryURL) -> YehuGoKit::KataGoCompiledCacheStats
+  @discardableResult
+  final public func purgeCompiledCoreMLCaches(includeANECache: Swift::Bool = true, tempRootURL: Foundation::URL = FileManager.default.temporaryDirectory, aneCacheRootURL: Foundation::URL = KataGoManagedProcessRegistry.defaultANECacheDirectoryURL) -> YehuGoKit::KataGoCompiledCacheStats
+  @objc deinit
+}
+public struct KataGoCompiledCacheStats : Swift::Equatable, Swift::Sendable {
+  public let tempModelCount: Swift::Int
+  public let tempModelBytes: Swift::Int64
+  public let aneBundleCount: Swift::Int
+  public let aneBundleBytes: Swift::Int64
+  public init(tempModelCount: Swift::Int, tempModelBytes: Swift::Int64, aneBundleCount: Swift::Int, aneBundleBytes: Swift::Int64)
+  public var totalCount: Swift::Int {
+    get
+  }
+  public var totalBytes: Swift::Int64 {
+    get
+  }
+  public static func == (a: YehuGoKit::KataGoCompiledCacheStats, b: YehuGoKit::KataGoCompiledCacheStats) -> Swift::Bool
 }
 public actor LocalKataGoAnalysisEngine {
   public init(config: YehuGoKit::LocalKataGoConfig = .autoDiscover())
+  public init(config: YehuGoKit::LocalKataGoConfig = .autoDiscover(), transport: (any YehuGoKit::KataGoAnalysisTransport)?)
   public func currentConfig() -> YehuGoKit::LocalKataGoConfig
+  public func lifecycleState() -> YehuGoKit::KataGoEngineLifecycleState
+  public func isUsingRemoteTransport() -> Swift::Bool
+  public func transportDisplayName() -> Swift::String
+  public func observeLifecycleStates() -> _Concurrency::AsyncStream<YehuGoKit::KataGoEngineLifecycleState>
+  public func setTransport(_ transport: (any YehuGoKit::KataGoAnalysisTransport)?) async
   public func updateConfig(_ newConfig: YehuGoKit::LocalKataGoConfig)
   public func isRunning() -> Swift::Bool
   public func processIdentifier() -> Swift::Int32?
   public func recentStderrLines(limit: Swift::Int = 60) -> [Swift::String]
   public func startIfNeeded() throws
+  @discardableResult
+  public func recoverEngine() async throws -> Swift::Int32?
   public func stop()
+  public func stopAsync() async
   public func terminateAllQueries()
   public func clearEvalCache()
   public func cancelQuery(id qid: Swift::String)
-  public func analyzePosition(boardSize: Swift::Int, setupBlack: [YehuGoKit::GoBoardPoint] = [], setupWhite: [YehuGoKit::GoBoardPoint] = [], moves: [YehuGoKit::GoMove], initialPlayer: YehuGoKit::GoStoneColor? = nil, komi: Swift::Double? = nil, maxVisits: Swift::Int? = nil, maxTimeSeconds: Swift::Double? = nil, rules: Swift::String? = nil, includeOwnership: Swift::Bool = true, includePolicy: Swift::Bool? = nil, includeOwnershipStdev: Swift::Bool = false, includeMovesOwnership: Swift::Bool = false, includePVVisits: Swift::Bool = false, reportDuringSearchEvery: Swift::Double? = nil, priority: Swift::Int? = nil, allowMoves: [YehuGoKit::KataGoMoveFilter] = [], avoidMoves: [YehuGoKit::KataGoMoveFilter] = [], wideRootNoise: Swift::Double? = nil, playoutDoublingAdvantage: Swift::Double? = nil, onUpdate: (@Sendable (YehuGoKit::LocalKataGoAnalysisResult) -> Swift::Void)? = nil) async throws -> YehuGoKit::LocalKataGoAnalysisResult
+  public func analyzePosition(boardSize: Swift::Int, setupBlack: [YehuGoKit::GoBoardPoint] = [], setupWhite: [YehuGoKit::GoBoardPoint] = [], moves: [YehuGoKit::GoMove], initialPlayer: YehuGoKit::GoStoneColor? = nil, komi: Swift::Double? = nil, maxVisits: Swift::Int? = nil, maxTimeSeconds: Swift::Double? = nil, rules: Swift::String? = nil, includeOwnership: Swift::Bool = true, includePolicy: Swift::Bool? = nil, includeOwnershipStdev: Swift::Bool = false, includeMovesOwnership: Swift::Bool = false, includePVVisits: Swift::Bool = false, reportDuringSearchEvery: Swift::Double? = nil, priority: Swift::Int? = nil, allowMoves: [YehuGoKit::KataGoMoveFilter] = [], avoidMoves: [YehuGoKit::KataGoMoveFilter] = [], wideRootNoise: Swift::Double? = nil, playoutDoublingAdvantage: Swift::Double? = nil, playoutDoublingAdvantagePla: YehuGoKit::GoStoneColor? = nil, humanSLProfileOverride: Swift::String? = nil, antiMirror: Swift::Bool? = nil, ignorePreRootHistory: Swift::Bool? = nil, deduplicationKey: Swift::String? = nil, supersedeGroup: Swift::String? = nil, onUpdate: (@Sendable (YehuGoKit::LocalKataGoAnalysisResult) -> Swift::Void)? = nil) async throws -> YehuGoKit::LocalKataGoAnalysisResult
   public func selectMoveForPlay(boardSize: Swift::Int, komi: Swift::Double? = nil, setupBlack: [YehuGoKit::GoBoardPoint] = [], setupWhite: [YehuGoKit::GoBoardPoint] = [], moves: [YehuGoKit::GoMove], for color: YehuGoKit::GoStoneColor, rules: Swift::String? = nil) async throws -> (point: YehuGoKit::GoBoardPoint?, rawVertex: Swift::String, analysis: YehuGoKit::LocalKataGoAnalysisResult)
   public func analyzeGameTurns(boardSize: Swift::Int, setupBlack: [YehuGoKit::GoBoardPoint] = [], setupWhite: [YehuGoKit::GoBoardPoint] = [], moves: [YehuGoKit::GoMove], initialPlayer: YehuGoKit::GoStoneColor? = nil, turns: [Swift::Int], komi: Swift::Double? = nil, maxVisits: Swift::Int? = nil, rules: Swift::String? = nil, includeOwnership: Swift::Bool = false, includePolicy: Swift::Bool = false, priority: Swift::Int? = nil, humanSLProfile: Swift::String? = nil, playoutDoublingAdvantage: Swift::Double? = nil, onTurn: (@Sendable (YehuGoKit::LocalKataGoAnalysisResult) -> Swift::Void)? = nil) async throws -> [YehuGoKit::LocalKataGoAnalysisResult]
-  public static func buildQueryPayload(id: Swift::String, boardSize: Swift::Int, setupBlack: [YehuGoKit::GoBoardPoint], setupWhite: [YehuGoKit::GoBoardPoint], moves: [YehuGoKit::GoMove], initialPlayer: YehuGoKit::GoStoneColor? = nil, komi: Swift::Double, maxVisits: Swift::Int, rules: Swift::String, analyzeTurns: [Swift::Int], includeOwnership: Swift::Bool, includePolicy: Swift::Bool = false, includeOwnershipStdev: Swift::Bool = false, includeMovesOwnership: Swift::Bool = false, includePVVisits: Swift::Bool = false, reportDuringSearchEvery: Swift::Double? = nil, priority: Swift::Int? = nil, allowMoves: [YehuGoKit::KataGoMoveFilter] = [], avoidMoves: [YehuGoKit::KataGoMoveFilter] = [], maxTimeSeconds: Swift::Double? = nil, wideRootNoise: Swift::Double? = nil, analysisPVLen: Swift::Int? = nil, humanSLProfile: Swift::String? = nil, playoutDoublingAdvantage: Swift::Double? = nil) -> [Swift::String : Any]
+  public static func buildQueryPayload(id: Swift::String, boardSize: Swift::Int, setupBlack: [YehuGoKit::GoBoardPoint], setupWhite: [YehuGoKit::GoBoardPoint], moves: [YehuGoKit::GoMove], initialPlayer: YehuGoKit::GoStoneColor? = nil, komi: Swift::Double, maxVisits: Swift::Int, rules: Swift::String, analyzeTurns: [Swift::Int], includeOwnership: Swift::Bool, includePolicy: Swift::Bool = false, includeOwnershipStdev: Swift::Bool = false, includeMovesOwnership: Swift::Bool = false, includePVVisits: Swift::Bool = false, reportDuringSearchEvery: Swift::Double? = nil, firstReportDuringSearchAfter: Swift::Double? = nil, priority: Swift::Int? = nil, allowMoves: [YehuGoKit::KataGoMoveFilter] = [], avoidMoves: [YehuGoKit::KataGoMoveFilter] = [], maxTimeSeconds: Swift::Double? = nil, wideRootNoise: Swift::Double? = nil, analysisPVLen: Swift::Int? = nil, humanSLProfile: Swift::String? = nil, playoutDoublingAdvantage: Swift::Double? = nil, playoutDoublingAdvantagePla: YehuGoKit::GoStoneColor? = nil, antiMirror: Swift::Bool? = nil, ignorePreRootHistory: Swift::Bool? = nil) -> [Swift::String : Any]
   public static func buildTerminatePayload(id: Swift::String, terminateId: Swift::String) -> [Swift::String : Any]
   @objc deinit
   @_semantics("defaultActor") nonisolated final public var unownedExecutor: _Concurrency::UnownedSerialExecutor {
@@ -822,6 +1317,56 @@ public actor LocalKataGoGTPEngine {
   @_semantics("defaultActor") nonisolated final public var unownedExecutor: _Concurrency::UnownedSerialExecutor {
     get
   }
+}
+public enum MistakeDrillAttemptOutcome : Swift::Equatable, Swift::Sendable {
+  case exactBest
+  case acceptableAlternative
+  case repeatedBlunder
+  case offTarget(manhattanDistance: Swift::Int)
+  public var isSolved: Swift::Bool {
+    get
+  }
+  public var suggestedRating: YehuGoKit::FSRSRating {
+    get
+  }
+  public var feedbackTitle: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::MistakeDrillAttemptOutcome, b: YehuGoKit::MistakeDrillAttemptOutcome) -> Swift::Bool
+}
+public struct MistakeDrillCard : Swift::Codable, Swift::Equatable, Swift::Identifiable, Swift::Sendable {
+  public let id: Swift::String
+  public let gameKey: Swift::String
+  public let gameTitle: Swift::String
+  public let turnNumber: Swift::Int
+  public let boardSize: Swift::Int
+  public let rules: YehuGoKit::KataGoRuleSet
+  public let komi: Swift::Double
+  public let setupBlack: [YehuGoKit::GoBoardPoint]
+  public let setupWhite: [YehuGoKit::GoBoardPoint]
+  public let prefixMoves: [YehuGoKit::GoMove]
+  public let sideToMove: YehuGoKit::GoStoneColor
+  public let blunderMove: YehuGoKit::GoBoardPoint
+  public let bestMoves: [YehuGoKit::GoBoardPoint]
+  public let bestMovePV: [Swift::String]
+  public let scoreLossPoints: Swift::Double
+  public let winRateLossPercent: Swift::Double
+  public var fsrs: YehuGoKit::FSRSCardState
+  public let createdAt: Foundation::Date
+  public init(id: Swift::String? = nil, gameKey: Swift::String, gameTitle: Swift::String, turnNumber: Swift::Int, boardSize: Swift::Int, rules: YehuGoKit::KataGoRuleSet, komi: Swift::Double, setupBlack: [YehuGoKit::GoBoardPoint], setupWhite: [YehuGoKit::GoBoardPoint], prefixMoves: [YehuGoKit::GoMove], sideToMove: YehuGoKit::GoStoneColor, blunderMove: YehuGoKit::GoBoardPoint, bestMoves: [YehuGoKit::GoBoardPoint], bestMovePV: [Swift::String] = [], scoreLossPoints: Swift::Double, winRateLossPercent: Swift::Double, fsrs: YehuGoKit::FSRSCardState = FSRSCardState(), createdAt: Foundation::Date = Date())
+  public var primaryBestMove: YehuGoKit::GoBoardPoint? {
+    get
+  }
+  public func evaluateAttempt(at point: YehuGoKit::GoBoardPoint) -> YehuGoKit::MistakeDrillAttemptOutcome
+  public func replayBoardEngine() -> YehuGoKit::GoBoardEngine
+  public var promptSummaryText: Swift::String {
+    get
+  }
+  public static func extractFromReview(sgf: YehuGoKit::SGFGame, gameKey: Swift::String, gameTitle: Swift::String, position: YehuGoKit::GoAnalysisPosition, mainlineAnalyses: [Swift::Int : YehuGoKit::MoveStepAnalysis], targetColor: YehuGoKit::GoStoneColor? = nil, minScoreLossPoints: Swift::Double = 3.0, minWinRateDropPercent: Swift::Double = 8.0, maxCards: Swift::Int = 8, now: Foundation::Date = Date()) -> [YehuGoKit::MistakeDrillCard]
+  public static func == (a: YehuGoKit::MistakeDrillCard, b: YehuGoKit::MistakeDrillCard) -> Swift::Bool
+  public typealias ID = Swift::String
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
 }
 public struct RemoteStepEvaluation : Swift::Equatable, Swift::Sendable {
   public let turnNumber: Swift::Int
@@ -908,6 +1453,8 @@ public struct PlayerReviewStats : Swift::Codable, Swift::Equatable, Swift::Senda
   public let avgWinRateLoss: Swift::Double
   public let avgScoreLoss: Swift::Double
   public let accuracyPercent: Swift::Double
+  public let complexityWeightedAccuracyPercent: Swift::Double
+  public let averagePositionComplexity: Swift::Double
   public let gradeCounts: [YehuGoKit::MoveQualityGrade : Swift::Int]
   public let opening: YehuGoKit::PhaseReviewStats
   public let middleGame: YehuGoKit::PhaseReviewStats
@@ -927,10 +1474,10 @@ public struct PlayerReviewStats : Swift::Codable, Swift::Equatable, Swift::Senda
   public var inaccuracyCount: Swift::Int {
     get
   }
-  public init(color: YehuGoKit::GoStoneColor, evaluatedMoveCount: Swift::Int, aiTop1MatchCount: Swift::Int, aiTop3MatchCount: Swift::Int, avgWinRateLoss: Swift::Double, avgScoreLoss: Swift::Double, accuracyPercent: Swift::Double, gradeCounts: [YehuGoKit::MoveQualityGrade : Swift::Int], opening: YehuGoKit::PhaseReviewStats, middleGame: YehuGoKit::PhaseReviewStats, endgame: YehuGoKit::PhaseReviewStats)
+  public init(color: YehuGoKit::GoStoneColor, evaluatedMoveCount: Swift::Int, aiTop1MatchCount: Swift::Int, aiTop3MatchCount: Swift::Int, avgWinRateLoss: Swift::Double, avgScoreLoss: Swift::Double, accuracyPercent: Swift::Double, gradeCounts: [YehuGoKit::MoveQualityGrade : Swift::Int], opening: YehuGoKit::PhaseReviewStats, middleGame: YehuGoKit::PhaseReviewStats, endgame: YehuGoKit::PhaseReviewStats, complexityWeightedAccuracyPercent: Swift::Double? = nil, averagePositionComplexity: Swift::Double = 1.0)
+  public init(from decoder: any Swift::Decoder) throws
   public static func == (a: YehuGoKit::PlayerReviewStats, b: YehuGoKit::PlayerReviewStats) -> Swift::Bool
   public func encode(to encoder: any Swift::Encoder) throws
-  public init(from decoder: any Swift::Decoder) throws
 }
 public struct MoveBlunderEntry : Swift::Codable, Swift::Equatable, Swift::Identifiable, Swift::Sendable {
   public var id: Swift::Int {
@@ -956,6 +1503,7 @@ public struct GameReviewSummary : Swift::Codable, Swift::Equatable, Swift::Senda
   public let whiteStats: YehuGoKit::PlayerReviewStats
   public let topBlunders: [YehuGoKit::MoveBlunderEntry]
   public init(boardSize: Swift::Int, evaluatedTurnCount: Swift::Int, blackStats: YehuGoKit::PlayerReviewStats, whiteStats: YehuGoKit::PlayerReviewStats, topBlunders: [YehuGoKit::MoveBlunderEntry])
+  public static func computePositionComplexity(from result: YehuGoKit::LocalKataGoAnalysisResult?) -> Swift::Double
   public static func build(from analyses: [Swift::Int : YehuGoKit::MoveStepAnalysis], boardSize: Swift::Int = 19, preferLocal: Swift::Bool = true) -> YehuGoKit::GameReviewSummary
   public var formattedReportText: Swift::String {
     get
@@ -983,6 +1531,34 @@ public actor LocalKataGoAnalysisCache {
     get
   }
 }
+public enum SGFAnalysisCodec {
+  public static let ofgaPropertyTag: Swift::String
+  public static let ofgaVersionPrefix: Swift::String
+  public static let katrainPropertyTag: Swift::String
+  public static let katrainVersionTag: Swift::String
+  public enum EmbeddedSourceFormat : Swift::String, Swift::Equatable, Swift::Sendable {
+    case openFoxGoOFGA
+    case kaTrainKT
+    public init?(rawValue: Swift::String)
+    public typealias RawValue = Swift::String
+    public var rawValue: Swift::String {
+      get
+    }
+  }
+  public struct ExtractedSGFAnalyses : Swift::Equatable, Swift::Sendable {
+    public let analysesByTurn: [Swift::Int : YehuGoKit::LocalKataGoAnalysisResult]
+    public let sourceFormat: YehuGoKit::SGFAnalysisCodec.YehuGoKit::EmbeddedSourceFormat?
+    public let katrainVersion: Swift::String?
+    public init(analysesByTurn: [Swift::Int : YehuGoKit::LocalKataGoAnalysisResult], sourceFormat: YehuGoKit::SGFAnalysisCodec.YehuGoKit::EmbeddedSourceFormat?, katrainVersion: Swift::String? = nil)
+    public static func == (a: YehuGoKit::SGFAnalysisCodec.YehuGoKit::ExtractedSGFAnalyses, b: YehuGoKit::SGFAnalysisCodec.YehuGoKit::ExtractedSGFAnalyses) -> Swift::Bool
+  }
+  public static func encodeOFGA(_ result: YehuGoKit::LocalKataGoAnalysisResult, maxCandidates: Swift::Int = 6, includeOwnership: Swift::Bool = false) -> Swift::String?
+  public static func decodeOFGA(_ rawValue: Swift::String, boardSize: Swift::Int, turnNumber: Swift::Int) -> YehuGoKit::LocalKataGoAnalysisResult?
+  public static func decodeKaTrainKT(_ values: [Swift::String], boardSize: Swift::Int, turnNumber: Swift::Int, defaultCurrentPlayer: YehuGoKit::GoStoneColor) -> YehuGoKit::LocalKataGoAnalysisResult?
+  public static func extractEmbeddedAnalyses(from sgf: Swift::String, game: YehuGoKit::SGFGame? = nil) -> YehuGoKit::SGFAnalysisCodec.YehuGoKit::ExtractedSGFAnalyses
+  public static func compressZlibRFC1950(_ data: Foundation::Data) -> Foundation::Data?
+  public static func decompressZlibOrRawDeflate(_ data: Foundation::Data) -> Foundation::Data?
+}
 public struct SGFGame : Swift::Equatable, Swift::Sendable {
   public let boardSize: Swift::Int
   public let blackPlayer: Swift::String
@@ -998,7 +1574,9 @@ public struct SGFGame : Swift::Equatable, Swift::Sendable {
   public let setupWhite: [YehuGoKit::GoBoardPoint]
   public let moves: [YehuGoKit::GoMove]
   public let initialPlayer: YehuGoKit::GoStoneColor?
-  public init(boardSize: Swift::Int, blackPlayer: Swift::String, whitePlayer: Swift::String, blackRank: Swift::String, whiteRank: Swift::String, result: Swift::String, date: Swift::String, komi: Swift::String, rules: Swift::String, comment: Swift::String = "", setupBlack: [YehuGoKit::GoBoardPoint] = [], setupWhite: [YehuGoKit::GoBoardPoint] = [], moves: [YehuGoKit::GoMove], initialPlayer: YehuGoKit::GoStoneColor? = nil)
+  public let initialBlackCaptures: Swift::Int
+  public let initialWhiteCaptures: Swift::Int
+  public init(boardSize: Swift::Int, blackPlayer: Swift::String, whitePlayer: Swift::String, blackRank: Swift::String, whiteRank: Swift::String, result: Swift::String, date: Swift::String, komi: Swift::String, rules: Swift::String, comment: Swift::String = "", setupBlack: [YehuGoKit::GoBoardPoint] = [], setupWhite: [YehuGoKit::GoBoardPoint] = [], moves: [YehuGoKit::GoMove], initialPlayer: YehuGoKit::GoStoneColor? = nil, initialBlackCaptures: Swift::Int = 0, initialWhiteCaptures: Swift::Int = 0)
   public static func parse(_ sgf: Swift::String) -> YehuGoKit::SGFGame
   public func nextColor(after moveCount: Swift::Int) -> YehuGoKit::GoStoneColor
   public var setupGrid: [[YehuGoKit::GoStoneColor?]] {
@@ -1006,7 +1584,7 @@ public struct SGFGame : Swift::Equatable, Swift::Sendable {
   }
   public func boardState(after moveCount: Swift::Int) -> [[YehuGoKit::GoStoneColor?]]
   public func serialize() -> Swift::String
-  public func serializeAnnotated(analyses: [Swift::Int : YehuGoKit::MoveStepAnalysis], summary: YehuGoKit::GameReviewSummary? = nil, includeVariations: Swift::Bool = true, preferLocal: Swift::Bool = true) -> Swift::String
+  public func serializeAnnotated(analyses: [Swift::Int : YehuGoKit::MoveStepAnalysis], summary: YehuGoKit::GameReviewSummary? = nil, includeVariations: Swift::Bool = true, preferLocal: Swift::Bool = true, embedAnalysisData: Swift::Bool = true) -> Swift::String
   public static func fromMoves(boardSize: Swift::Int = 19, blackPlayer: Swift::String = "黑方", whitePlayer: Swift::String = "白方", blackRank: Swift::String = "", whiteRank: Swift::String = "", komi: Swift::String = "7.5", rules: Swift::String = "Chinese", result: Swift::String = "", setupBlack: [YehuGoKit::GoBoardPoint] = [], setupWhite: [YehuGoKit::GoBoardPoint] = [], moves: [YehuGoKit::GoMove], initialPlayer: YehuGoKit::GoStoneColor? = nil) -> YehuGoKit::SGFGame
   public static func == (a: YehuGoKit::SGFGame, b: YehuGoKit::SGFGame) -> Swift::Bool
 }
@@ -1016,6 +1594,163 @@ extension YehuGoKit::GoBoardPoint {
 }
 extension YehuGoKit::GoMove {
   public func gtpVertex(boardSize: Swift::Int = 19) -> Swift::String
+}
+public actor SSHTunnelKataGoTransport : YehuGoKit::KataGoAnalysisTransport {
+  nonisolated final public let displayName: Swift::String
+  nonisolated final public let isRemote: Swift::Bool
+  public init(remoteConfig: YehuGoKit::KataGoRemoteConfig, sshExecutablePath: Swift::String = "/usr/bin/ssh")
+  @objc deinit
+  nonisolated public func events() -> _Concurrency::AsyncStream<YehuGoKit::KataGoAnalysisTransportEvent>
+  public func isConnected() async -> Swift::Bool
+  public func processIdentifier() async -> Swift::Int32?
+  public static func buildSSHArguments(for remoteConfig: YehuGoKit::KataGoRemoteConfig) throws -> [Swift::String]
+  public func start(config: YehuGoKit::LocalKataGoConfig) async throws
+  public func sendJSONLine(_ lineData: Foundation::Data) async throws
+  public func stop() async
+  public static func probe(remoteConfig: YehuGoKit::KataGoRemoteConfig, timeoutSeconds: Swift::Double = 12.0) async -> YehuGoKit::KataGoRemoteProbeResult
+  @_semantics("defaultActor") nonisolated final public var unownedExecutor: _Concurrency::UnownedSerialExecutor {
+    get
+  }
+}
+public enum TsumegoKoThreatBias : Swift::String, Swift::Codable, Swift::CaseIterable, Swift::Sendable {
+  case neutral
+  case favorBlack
+  case favorWhite
+  public var displayName: Swift::String {
+    get
+  }
+  public init?(rawValue: Swift::String)
+  public typealias AllCases = [YehuGoKit::TsumegoKoThreatBias]
+  public typealias RawValue = Swift::String
+  nonisolated public static var allCases: [YehuGoKit::TsumegoKoThreatBias] {
+    get
+  }
+  public var rawValue: Swift::String {
+    get
+  }
+}
+public struct TsumegoBoardRect : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public let minX: Swift::Int
+  public let maxX: Swift::Int
+  public let minY: Swift::Int
+  public let maxY: Swift::Int
+  public init(minX: Swift::Int, maxX: Swift::Int, minY: Swift::Int, maxY: Swift::Int)
+  public func contains(x: Swift::Int, y: Swift::Int) -> Swift::Bool
+  public var width: Swift::Int {
+    get
+  }
+  public var height: Swift::Int {
+    get
+  }
+  public static func == (a: YehuGoKit::TsumegoBoardRect, b: YehuGoKit::TsumegoBoardRect) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct TsumegoFrameResult : Swift::Equatable, Swift::Sendable {
+  public let framedPosition: YehuGoKit::GoAnalysisPosition
+  public let problemRegion: YehuGoKit::TsumegoBoardRect
+  public let frameBlackStones: [YehuGoKit::GoBoardPoint]
+  public let frameWhiteStones: [YehuGoKit::GoBoardPoint]
+  public let localAllowFilter: YehuGoKit::KataGoMoveFilter
+  public let koThreatBias: YehuGoKit::TsumegoKoThreatBias
+  public init(framedPosition: YehuGoKit::GoAnalysisPosition, problemRegion: YehuGoKit::TsumegoBoardRect, frameBlackStones: [YehuGoKit::GoBoardPoint], frameWhiteStones: [YehuGoKit::GoBoardPoint], localAllowFilter: YehuGoKit::KataGoMoveFilter, koThreatBias: YehuGoKit::TsumegoKoThreatBias)
+  public var summaryText: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::TsumegoFrameResult, b: YehuGoKit::TsumegoFrameResult) -> Swift::Bool
+}
+public enum TsumegoFrameGenerator {
+  public static func generate(from position: YehuGoKit::GoAnalysisPosition, explicitRegion: YehuGoKit::TsumegoBoardRect? = nil, sideToMove: YehuGoKit::GoStoneColor? = nil, koThreatBias: YehuGoKit::TsumegoKoThreatBias = .neutral, margin: Swift::Int = 2, allowDepth: Swift::Int = 2) -> YehuGoKit::TsumegoFrameResult
+}
+public enum KataGoComputeMode : Swift::String, Swift::Codable, Swift::CaseIterable, Swift::Sendable {
+  case local
+  case webSocket
+  case sshTunnel
+  public var displayName: Swift::String {
+    get
+  }
+  public var isRemote: Swift::Bool {
+    get
+  }
+  public init?(rawValue: Swift::String)
+  public typealias AllCases = [YehuGoKit::KataGoComputeMode]
+  public typealias RawValue = Swift::String
+  nonisolated public static var allCases: [YehuGoKit::KataGoComputeMode] {
+    get
+  }
+  public var rawValue: Swift::String {
+    get
+  }
+}
+public struct KataGoRemoteConfig : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public var mode: YehuGoKit::KataGoComputeMode
+  public var webSocketURL: Swift::String
+  public var bearerTokenKeychainAccount: Swift::String
+  public var sshHost: Swift::String
+  public var sshPort: Swift::Int
+  public var sshUsername: Swift::String
+  public var sshIdentityFile: Swift::String
+  public var sshRemoteCommand: Swift::String
+  public var maxReconnectAttempts: Swift::Int
+  public var reconnectBaseDelaySeconds: Swift::Double
+  public init(mode: YehuGoKit::KataGoComputeMode = .local, webSocketURL: Swift::String = "", bearerTokenKeychainAccount: Swift::String = "default", sshHost: Swift::String = "", sshPort: Swift::Int = 22, sshUsername: Swift::String = "", sshIdentityFile: Swift::String = "", sshRemoteCommand: Swift::String = "", maxReconnectAttempts: Swift::Int = 5, reconnectBaseDelaySeconds: Swift::Double = 1.0)
+  public init(from decoder: any Swift::Decoder) throws
+  public var isWebSocketConfigured: Swift::Bool {
+    get
+  }
+  public var isSSHTunnelConfigured: Swift::Bool {
+    get
+  }
+  public var isReadyForRemoteAnalysis: Swift::Bool {
+    get
+  }
+  public var displayEndpointSummary: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::KataGoRemoteConfig, b: YehuGoKit::KataGoRemoteConfig) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+}
+public struct KataGoRemoteProbeResult : Swift::Equatable, Swift::Sendable {
+  public let success: Swift::Bool
+  public let latencyMilliseconds: Swift::Int
+  public let detail: Swift::String
+  public init(success: Swift::Bool, latencyMilliseconds: Swift::Int, detail: Swift::String)
+  public var summaryText: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::KataGoRemoteProbeResult, b: YehuGoKit::KataGoRemoteProbeResult) -> Swift::Bool
+}
+public enum KataGoRemoteSecretStore {
+  public static let serviceName: Swift::String
+  @discardableResult
+  public static func saveBearerToken(_ token: Swift::String, account: Swift::String = "default") -> Swift::Bool
+  public static func loadBearerToken(account: Swift::String = "default") -> Swift::String?
+  public static func deleteBearerToken(account: Swift::String = "default")
+}
+public protocol KataGoWebSocketConnection : Swift::Sendable {
+  func sendText(_ text: Swift::String) async throws
+  func receiveText() async throws -> Swift::String
+  func sendPing() async throws
+  func close() async
+}
+public typealias KataGoWebSocketConnectionFactory = @Sendable (Foundation::URLRequest) async throws -> any YehuGoKit::KataGoWebSocketConnection
+public actor WebSocketKataGoTransport : YehuGoKit::KataGoAnalysisTransport {
+  nonisolated final public let displayName: Swift::String
+  nonisolated final public let isRemote: Swift::Bool
+  public init(remoteConfig: YehuGoKit::KataGoRemoteConfig, tokenProvider: (@Sendable () -> Swift::String?)? = nil, connectionFactory: YehuGoKit::KataGoWebSocketConnectionFactory? = nil)
+  @objc deinit
+  nonisolated public func events() -> _Concurrency::AsyncStream<YehuGoKit::KataGoAnalysisTransportEvent>
+  public func isConnected() async -> Swift::Bool
+  public func processIdentifier() async -> Swift::Int32?
+  public static func backoffDelaySeconds(base: Swift::Double, attempt: Swift::Int, maxDelay: Swift::Double = 30.0) -> Swift::Double
+  public func start(config: YehuGoKit::LocalKataGoConfig) async throws
+  public func sendJSONLine(_ lineData: Foundation::Data) async throws
+  public func stop() async
+  public func inFlightQueryCount() -> Swift::Int
+  public static func probe(remoteConfig: YehuGoKit::KataGoRemoteConfig, tokenProvider: (@Sendable () -> Swift::String?)? = nil, connectionFactory: YehuGoKit::KataGoWebSocketConnectionFactory? = nil, timeoutSeconds: Swift::Double = 8.0) async -> YehuGoKit::KataGoRemoteProbeResult
+  @_semantics("defaultActor") nonisolated final public var unownedExecutor: _Concurrency::UnownedSerialExecutor {
+    get
+  }
 }
 public enum YehuLoginErrorCode {
   public static let descriptions: [Swift::Int : Swift::String]
@@ -1280,6 +2015,9 @@ public struct DynamicServerConfiguration : Swift::Sendable {
   public var fgwNodes: [YehuGoKit::DynamicServerNode] {
     get
   }
+  public var oldTransitNodes: [YehuGoKit::DynamicServerNode] {
+    get
+  }
   public var oldChatNodes: [YehuGoKit::DynamicServerNode] {
     get
   }
@@ -1451,383 +2189,6 @@ public struct VersionUpdateResponse : Swift::Codable, Swift::Equatable, Swift::S
   public static func == (a: YehuGoKit::VersionUpdateResponse, b: YehuGoKit::VersionUpdateResponse) -> Swift::Bool
   public func encode(to encoder: any Swift::Encoder) throws
   public init(from decoder: any Swift::Decoder) throws
-}
-public enum PosJudgeMessageID : Swift::Int32, Swift::Sendable {
-  case autoRecognitionGo
-  case getAutoRecognitionGoNum
-  case katagoReplay
-  case jueyiReplay
-  case jueyiReportStatus
-  case jueyiReport
-  case advancedPosJudge
-  case jueyiReplayCancel
-  case newJueyiReplay
-  case newJueyiRecommend
-  case jueyiReplayStatus
-  case newJueyiReplayList
-  case newJueyiChessReplayStatus
-  case newJueyiFetchTimes
-  public init?(rawValue: Swift::Int32)
-  public typealias RawValue = Swift::Int32
-  public var rawValue: Swift::Int32 {
-    get
-  }
-}
-public enum AISvrMessageID : Swift::Int32, Swift::Sendable {
-  case getAIGradeCfg
-  case playAgainstAIByGrade
-  case getAgainstAICount
-  case getAgainstAIPrivilegeInfo
-  public init?(rawValue: Swift::Int32)
-  public typealias RawValue = Swift::Int32
-  public var rawValue: Swift::Int32 {
-    get
-  }
-}
-public enum AICoachMessageID : Swift::Int32, Swift::Sendable {
-  case getAICoachInfo
-  case obtainFreePrivilege
-  case fetchGameCoachReport
-  case getAICoachVIPInfo
-  case fetchLiveHandAnalysis
-  case getQiFengRadarChart
-  case getAICoachReportList
-  case getAICoachReport
-  public init?(rawValue: Swift::Int32)
-  public typealias RawValue = Swift::Int32
-  public var rawValue: Swift::Int32 {
-    get
-  }
-}
-public struct PositionalJudgementRequest : Swift::Codable, Swift::Sendable {
-  public var uid: Swift::Int64
-  public var boardSize: Swift::Int
-  public var komi: Swift::Int
-  public var blackCapture: Swift::Int
-  public var whiteCapture: Swift::Int
-  public var sgf: Swift::String
-  public var status: Swift::String
-  public var sourceType: Swift::Int
-  public var chessRule: Swift::Int
-  public var curStoneColor: Swift::Int
-  public init(uid: Swift::Int64 = 0, boardSize: Swift::Int = 19, komi: Swift::Int = 750, blackCapture: Swift::Int = 0, whiteCapture: Swift::Int = 0, sgf: Swift::String, status: Swift::String = "", sourceType: Swift::Int = 3, chessRule: Swift::Int = 1, curStoneColor: Swift::Int = 1)
-  public static func boardStatusString(from grid: [[YehuGoKit::GoStoneColor?]]) -> Swift::String
-  public func encode(to encoder: any Swift::Encoder) throws
-  public init(from decoder: any Swift::Decoder) throws
-}
-public struct PositionalJudgementResponse : Swift::Codable, Swift::Equatable, Swift::Sendable {
-  public var ret: Swift::Int
-  public var boardSize: Swift::Int
-  public var judgeStatus: Swift::String
-  public var komi: Swift::Int
-  public var blackPoints: Swift::Double
-  public var whitePoints: Swift::Double
-  public var blackCapture: Swift::Int
-  public var whiteCapture: Swift::Int
-  public var chessRule: Swift::Int
-  public var whiteWin: Swift::Double
-  public var whiteLead: Swift::Double
-  public var isSuccess: Swift::Bool {
-    get
-  }
-  public var blackWinRatePercent: Swift::Double {
-    get
-  }
-  public var whiteWinRatePercent: Swift::Double {
-    get
-  }
-  public var summaryText: Swift::String {
-    get
-  }
-  public var territoryGrid: [[YehuGoKit::GoStoneColor?]]? {
-    get
-  }
-  public static func == (a: YehuGoKit::PositionalJudgementResponse, b: YehuGoKit::PositionalJudgementResponse) -> Swift::Bool
-  public func encode(to encoder: any Swift::Encoder) throws
-  public init(from decoder: any Swift::Decoder) throws
-}
-public struct CGIPositionalJudgementRequest : Swift::Codable, Swift::Sendable {
-  public struct Param : Swift::Codable, Swift::Sendable {
-    public var boardsize: Swift::Int
-    public var komi: Swift::Int
-    public var blackcapture: Swift::Int
-    public var whitecapture: Swift::Int
-    public var statusstring: Swift::String
-    public init(boardsize: Swift::Int = 19, komi: Swift::Int = 375, blackcapture: Swift::Int = 0, whitecapture: Swift::Int = 0, statusstring: Swift::String)
-    public func encode(to encoder: any Swift::Encoder) throws
-    public init(from decoder: any Swift::Decoder) throws
-  }
-  public var uid: Swift::Int64
-  public var token: Swift::String
-  public var chessID: Swift::String
-  public var posJudgeReq: YehuGoKit::CGIPositionalJudgementRequest.YehuGoKit::Param
-  public init(uid: Swift::Int64, token: Swift::String, chessID: Swift::String = "", param: YehuGoKit::CGIPositionalJudgementRequest.YehuGoKit::Param)
-  public func encode(to encoder: any Swift::Encoder) throws
-  public init(from decoder: any Swift::Decoder) throws
-}
-public struct CGIPositionalJudgementResponse : Swift::Codable, Swift::Equatable, Swift::Sendable {
-  public struct Param : Swift::Codable, Swift::Equatable, Swift::Sendable {
-    public var result: Swift::Int?
-    public var resultstr: Swift::String?
-    public var fKomi: Swift::Double?
-    public var blackPoints: Swift::Double?
-    public var whitePoints: Swift::Double?
-    public var blackCapture: Swift::Int?
-    public var whiteCapture: Swift::Int?
-    public var judgeResultString: Swift::String?
-    public var chinaResultString: Swift::String?
-    public var boardSize: Swift::Int?
-    public var shuZi: Swift::Double?
-    public static func == (a: YehuGoKit::CGIPositionalJudgementResponse.YehuGoKit::Param, b: YehuGoKit::CGIPositionalJudgementResponse.YehuGoKit::Param) -> Swift::Bool
-    public func encode(to encoder: any Swift::Encoder) throws
-    public init(from decoder: any Swift::Decoder) throws
-  }
-  public var result: Swift::Int
-  public var maxFreeCount: Swift::Int?
-  public var costMoney: Swift::Int?
-  public var posJudgeRsp: YehuGoKit::CGIPositionalJudgementResponse.YehuGoKit::Param?
-  public static func == (a: YehuGoKit::CGIPositionalJudgementResponse, b: YehuGoKit::CGIPositionalJudgementResponse) -> Swift::Bool
-  public func encode(to encoder: any Swift::Encoder) throws
-  public init(from decoder: any Swift::Decoder) throws
-}
-public struct AICandidateMove : Swift::Codable, Swift::Equatable, Swift::Identifiable, Swift::Sendable {
-  public var id: Swift::String {
-    get
-  }
-  public var x: Swift::Int
-  public var y: Swift::Int
-  public var isPass: Swift::Bool
-  public var winRatePercent: Swift::Double
-  public var scoreLead: Swift::Double
-  public var visits: Swift::Int
-  public var rank: Swift::Int
-  public var pv: [Swift::String]
-  public var prior: Swift::Double?
-  public var humanPrior: Swift::Double?
-  public var lcb: Swift::Double?
-  public var pvVisits: [Swift::Int]?
-  public var scoreStdev: Swift::Double?
-  public var ownershipGrid: [[Swift::Double]]?
-  public init(x: Swift::Int, y: Swift::Int, winRatePercent: Swift::Double, scoreLead: Swift::Double, visits: Swift::Int, rank: Swift::Int, pv: [Swift::String] = [], isPass: Swift::Bool = false, prior: Swift::Double? = nil, humanPrior: Swift::Double? = nil, lcb: Swift::Double? = nil, pvVisits: [Swift::Int]? = nil, scoreStdev: Swift::Double? = nil, ownershipGrid: [[Swift::Double]]? = nil)
-  public init(from decoder: any Swift::Decoder) throws
-  public var coordLabel: Swift::String {
-    get
-  }
-  public func coordLabel(boardSize: Swift::Int) -> Swift::String
-  public static func == (a: YehuGoKit::AICandidateMove, b: YehuGoKit::AICandidateMove) -> Swift::Bool
-  public typealias ID = Swift::String
-  public func encode(to encoder: any Swift::Encoder) throws
-}
-public struct JueyiWinRatePoint : Swift::Equatable, Swift::Identifiable, Swift::Sendable {
-  public var id: Swift::Int {
-    get
-  }
-  public var moveNumber: Swift::Int
-  public var blackWinRate: Swift::Double
-  public var scoreLead: Swift::Double
-  public init(moveNumber: Swift::Int, blackWinRate: Swift::Double, scoreLead: Swift::Double = 0)
-  public static func == (a: YehuGoKit::JueyiWinRatePoint, b: YehuGoKit::JueyiWinRatePoint) -> Swift::Bool
-  public typealias ID = Swift::Int
-}
-public struct JueyiReportWinRateStat : Swift::Codable, Swift::Equatable, Swift::Sendable {
-  public var total: Swift::Int?
-  public var level5: Swift::Int?
-  public var level4: Swift::Int?
-  public var level3: Swift::Int?
-  public var level2: Swift::Int?
-  public var level1: Swift::Int?
-  public var winrateLose: Swift::Double?
-  public var passPlayer: Swift::String?
-  public var maxLoseRound: Swift::Int?
-  public var lastRound: Swift::Int?
-  public static func == (a: YehuGoKit::JueyiReportWinRateStat, b: YehuGoKit::JueyiReportWinRateStat) -> Swift::Bool
-  public func encode(to encoder: any Swift::Encoder) throws
-  public init(from decoder: any Swift::Decoder) throws
-}
-public struct HttpJueyiReportResultResponse : Swift::Equatable, Swift::Sendable {
-  public var result: Swift::Int
-  public var points: [YehuGoKit::JueyiWinRatePoint]
-  public var blackStat: YehuGoKit::JueyiReportWinRateStat?
-  public var whiteStat: YehuGoKit::JueyiReportWinRateStat?
-  public var rawJSON: Swift::String
-  public init(result: Swift::Int, points: [YehuGoKit::JueyiWinRatePoint], blackStat: YehuGoKit::JueyiReportWinRateStat?, whiteStat: YehuGoKit::JueyiReportWinRateStat?, rawJSON: Swift::String)
-  public static func == (a: YehuGoKit::HttpJueyiReportResultResponse, b: YehuGoKit::HttpJueyiReportResultResponse) -> Swift::Bool
-}
-public struct JueyiHistoryItem : Swift::Identifiable, Swift::Equatable, Swift::Sendable {
-  public var id: Swift::String {
-    get
-  }
-  public var chessID: Swift::String
-  public var blackNick: Swift::String
-  public var whiteNick: Swift::String
-  public var status: Swift::Int
-  public var startTime: Swift::Int64
-  public var statusDisplay: Swift::String {
-    get
-  }
-  public static func == (a: YehuGoKit::JueyiHistoryItem, b: YehuGoKit::JueyiHistoryItem) -> Swift::Bool
-  public typealias ID = Swift::String
-}
-public struct AutoRecognitionGoResponse : Swift::Codable, Swift::Equatable, Swift::Sendable {
-  public var retcode: Swift::Int?
-  public var resultstr: Swift::String?
-  public var accuracy: Swift::Double?
-  public var recognition: Swift::String?
-  public var blackgo: Swift::Int?
-  public var qichuan: Swift::String?
-  public var positionjudge: Swift::String?
-  public var showstr: Swift::String?
-  public var costtime: Swift::Double?
-  public var isSuccess: Swift::Bool {
-    get
-  }
-  public static func == (a: YehuGoKit::AutoRecognitionGoResponse, b: YehuGoKit::AutoRecognitionGoResponse) -> Swift::Bool
-  public func encode(to encoder: any Swift::Encoder) throws
-  public init(from decoder: any Swift::Decoder) throws
-}
-public struct NewJueyiReplayRequest : Swift::Equatable, Swift::Sendable {
-  public var uid: Swift::Int64
-  public var qipuID: Swift::String
-  public var qipuType: Swift::Int32
-  public init(uid: Swift::Int64, qipuID: Swift::String, qipuType: Swift::Int32 = 0)
-  public func encodeProtobuf() -> Foundation::Data
-  public static func == (a: YehuGoKit::NewJueyiReplayRequest, b: YehuGoKit::NewJueyiReplayRequest) -> Swift::Bool
-}
-public struct NewJueyiReplayResponse : Swift::Equatable, Swift::Sendable {
-  public var result: Swift::Int32
-  public var resultStr: Swift::String
-  public var qipuID: Swift::String
-  public var winRates: [Swift::Double]
-  public var scoreLeads: [Swift::Double]
-  public var recLeftTimes: Swift::Int32
-  public var recUseTimes: Swift::Int32
-  public var scoreCount: Swift::Int32
-  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::NewJueyiReplayResponse
-  public var curvePoints: [YehuGoKit::JueyiWinRatePoint] {
-    get
-  }
-  public static func == (a: YehuGoKit::NewJueyiReplayResponse, b: YehuGoKit::NewJueyiReplayResponse) -> Swift::Bool
-}
-public struct JueyiReportStatusResponse : Swift::Equatable, Swift::Sendable {
-  public var result: Swift::Int32
-  public var status: Swift::Int32
-  public var waitingTimeMinutes: Swift::Int32
-  public var chessID: Swift::String
-  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::JueyiReportStatusResponse
-  public static func == (a: YehuGoKit::JueyiReportStatusResponse, b: YehuGoKit::JueyiReportStatusResponse) -> Swift::Bool
-}
-public struct PlayAgainstAIRequest : Swift::Equatable, Swift::Sendable {
-  public var uid: Swift::Int64
-  public var grade: Swift::Int32
-  public var boardSize: Swift::Int32
-  public var color: Swift::Int32
-  public var handicap: Swift::Int32
-  public var rule: Swift::Int32
-  public var language: Swift::Int32
-  public var areaCode: Swift::String
-  public var channel: Swift::Int32
-  public init(uid: Swift::Int64, grade: Swift::Int32 = 20, boardSize: Swift::Int32 = 19, color: Swift::Int32 = 1, handicap: Swift::Int32 = 0, rule: Swift::Int32 = 1, language: Swift::Int32 = 0, areaCode: Swift::String = "CN", channel: Swift::Int32 = 1002)
-  public func encodeProtobuf() -> Foundation::Data
-  public static func == (a: YehuGoKit::PlayAgainstAIRequest, b: YehuGoKit::PlayAgainstAIRequest) -> Swift::Bool
-}
-public struct PlayAgainstAIResponse : Swift::Equatable, Swift::Sendable {
-  public var result: Swift::Int32
-  public var roomKey: YehuGoKit::GameRoomKey?
-  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::PlayAgainstAIResponse
-  public static func == (a: YehuGoKit::PlayAgainstAIResponse, b: YehuGoKit::PlayAgainstAIResponse) -> Swift::Bool
-}
-public struct AgainstAICountResponse : Swift::Equatable, Swift::Sendable {
-  public var result: Swift::Int32
-  public var memberLevel: Swift::Int32
-  public var count: Swift::Int32
-  public var chessVIP: Swift::Int32
-  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::AgainstAICountResponse
-  public static func == (a: YehuGoKit::AgainstAICountResponse, b: YehuGoKit::AgainstAICountResponse) -> Swift::Bool
-}
-public struct AICoachInfoResponse : Swift::Equatable, Swift::Sendable {
-  public var result: Swift::Int32
-  public var canView: Swift::Bool
-  public var canGetFree: Swift::Bool
-  public var hide: Swift::Bool
-  public var roomKey: YehuGoKit::GameRoomKey?
-  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::AICoachInfoResponse
-  public static func == (a: YehuGoKit::AICoachInfoResponse, b: YehuGoKit::AICoachInfoResponse) -> Swift::Bool
-}
-extension YehuGoKit::NewJueyiReplayRequest : YehuGoKit::FGWRPCRequest {
-  public typealias Response = YehuGoKit::NewJueyiReplayResponse
-  public var serverType: Swift::UInt32 {
-    get
-  }
-  public var messageID: Swift::Int32 {
-    get
-  }
-  public var timeoutSeconds: Swift::Double {
-    get
-  }
-  public func encodeBody() -> Foundation::Data
-  public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::NewJueyiReplayResponse
-}
-public struct JueyiReportStatusRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::FGWRPCRequest {
-  public typealias Response = YehuGoKit::JueyiReportStatusResponse
-  public var uid: Swift::Int64
-  public var chessID: Swift::String
-  public var serverType: Swift::UInt32 {
-    get
-  }
-  public var messageID: Swift::Int32 {
-    get
-  }
-  public init(uid: Swift::Int64, chessID: Swift::String)
-  public func encodeBody() -> Foundation::Data
-  public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::JueyiReportStatusResponse
-  public static func == (a: YehuGoKit::JueyiReportStatusRequest, b: YehuGoKit::JueyiReportStatusRequest) -> Swift::Bool
-}
-extension YehuGoKit::PlayAgainstAIRequest : YehuGoKit::FGWRPCRequest {
-  public typealias Response = YehuGoKit::PlayAgainstAIResponse
-  public var serverType: Swift::UInt32 {
-    get
-  }
-  public var messageID: Swift::Int32 {
-    get
-  }
-  public var timeoutSeconds: Swift::Double {
-    get
-  }
-  public func encodeBody() -> Foundation::Data
-  public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::PlayAgainstAIResponse
-}
-public struct AgainstAICountRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::FGWRPCRequest {
-  public typealias Response = YehuGoKit::AgainstAICountResponse
-  public var uid: Swift::Int64
-  public var language: Swift::Int32
-  public var areaCode: Swift::String
-  public var channelCode: Swift::Int32
-  public var serverType: Swift::UInt32 {
-    get
-  }
-  public var messageID: Swift::Int32 {
-    get
-  }
-  public init(uid: Swift::Int64, language: Swift::Int32 = 0, areaCode: Swift::String = "CN", channelCode: Swift::Int32 = 1002)
-  public func encodeBody() -> Foundation::Data
-  public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::AgainstAICountResponse
-  public static func == (a: YehuGoKit::AgainstAICountRequest, b: YehuGoKit::AgainstAICountRequest) -> Swift::Bool
-}
-public struct AICoachInfoRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::FGWRPCRequest {
-  public typealias Response = YehuGoKit::AICoachInfoResponse
-  public var uid: Swift::Int64
-  public var opponentUID: Swift::Int64
-  public var roomKey: YehuGoKit::GameRoomKey
-  public var serverType: Swift::UInt32 {
-    get
-  }
-  public var messageID: Swift::Int32 {
-    get
-  }
-  public init(uid: Swift::Int64, opponentUID: Swift::Int64, roomKey: YehuGoKit::GameRoomKey)
-  public func encodeBody() -> Foundation::Data
-  public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::AICoachInfoResponse
-  public static func == (a: YehuGoKit::AICoachInfoRequest, b: YehuGoKit::AICoachInfoRequest) -> Swift::Bool
 }
 public struct EmailCodeRequest : Swift::Codable, Swift::Sendable {
   public var email: Swift::String
@@ -2428,6 +2789,383 @@ public struct ClaimAppOnlineTreeAwardRequest : Swift::Equatable, Swift::Sendable
   public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::ClaimAppOnlineTreeAwardResponse
   public static func == (a: YehuGoKit::ClaimAppOnlineTreeAwardRequest, b: YehuGoKit::ClaimAppOnlineTreeAwardRequest) -> Swift::Bool
 }
+public enum PosJudgeMessageID : Swift::Int32, Swift::Sendable {
+  case autoRecognitionGo
+  case getAutoRecognitionGoNum
+  case katagoReplay
+  case jueyiReplay
+  case jueyiReportStatus
+  case jueyiReport
+  case advancedPosJudge
+  case jueyiReplayCancel
+  case newJueyiReplay
+  case newJueyiRecommend
+  case jueyiReplayStatus
+  case newJueyiReplayList
+  case newJueyiChessReplayStatus
+  case newJueyiFetchTimes
+  public init?(rawValue: Swift::Int32)
+  public typealias RawValue = Swift::Int32
+  public var rawValue: Swift::Int32 {
+    get
+  }
+}
+public enum AISvrMessageID : Swift::Int32, Swift::Sendable {
+  case getAIGradeCfg
+  case playAgainstAIByGrade
+  case getAgainstAICount
+  case getAgainstAIPrivilegeInfo
+  public init?(rawValue: Swift::Int32)
+  public typealias RawValue = Swift::Int32
+  public var rawValue: Swift::Int32 {
+    get
+  }
+}
+public enum AICoachMessageID : Swift::Int32, Swift::Sendable {
+  case getAICoachInfo
+  case obtainFreePrivilege
+  case fetchGameCoachReport
+  case getAICoachVIPInfo
+  case fetchLiveHandAnalysis
+  case getQiFengRadarChart
+  case getAICoachReportList
+  case getAICoachReport
+  public init?(rawValue: Swift::Int32)
+  public typealias RawValue = Swift::Int32
+  public var rawValue: Swift::Int32 {
+    get
+  }
+}
+public struct PositionalJudgementRequest : Swift::Codable, Swift::Sendable {
+  public var uid: Swift::Int64
+  public var boardSize: Swift::Int
+  public var komi: Swift::Int
+  public var blackCapture: Swift::Int
+  public var whiteCapture: Swift::Int
+  public var sgf: Swift::String
+  public var status: Swift::String
+  public var sourceType: Swift::Int
+  public var chessRule: Swift::Int
+  public var curStoneColor: Swift::Int
+  public init(uid: Swift::Int64 = 0, boardSize: Swift::Int = 19, komi: Swift::Int = 750, blackCapture: Swift::Int = 0, whiteCapture: Swift::Int = 0, sgf: Swift::String, status: Swift::String = "", sourceType: Swift::Int = 3, chessRule: Swift::Int = 1, curStoneColor: Swift::Int = 1)
+  public static func boardStatusString(from grid: [[YehuGoKit::GoStoneColor?]]) -> Swift::String
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct PositionalJudgementResponse : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public var ret: Swift::Int
+  public var boardSize: Swift::Int
+  public var judgeStatus: Swift::String
+  public var komi: Swift::Int
+  public var blackPoints: Swift::Double
+  public var whitePoints: Swift::Double
+  public var blackCapture: Swift::Int
+  public var whiteCapture: Swift::Int
+  public var chessRule: Swift::Int
+  public var whiteWin: Swift::Double
+  public var whiteLead: Swift::Double
+  public var isSuccess: Swift::Bool {
+    get
+  }
+  public var blackWinRatePercent: Swift::Double {
+    get
+  }
+  public var whiteWinRatePercent: Swift::Double {
+    get
+  }
+  public var summaryText: Swift::String {
+    get
+  }
+  public var territoryGrid: [[YehuGoKit::GoStoneColor?]]? {
+    get
+  }
+  public static func == (a: YehuGoKit::PositionalJudgementResponse, b: YehuGoKit::PositionalJudgementResponse) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct CGIPositionalJudgementRequest : Swift::Codable, Swift::Sendable {
+  public struct Param : Swift::Codable, Swift::Sendable {
+    public var boardsize: Swift::Int
+    public var komi: Swift::Int
+    public var blackcapture: Swift::Int
+    public var whitecapture: Swift::Int
+    public var statusstring: Swift::String
+    public init(boardsize: Swift::Int = 19, komi: Swift::Int = 375, blackcapture: Swift::Int = 0, whitecapture: Swift::Int = 0, statusstring: Swift::String)
+    public func encode(to encoder: any Swift::Encoder) throws
+    public init(from decoder: any Swift::Decoder) throws
+  }
+  public var uid: Swift::Int64
+  public var token: Swift::String
+  public var chessID: Swift::String
+  public var posJudgeReq: YehuGoKit::CGIPositionalJudgementRequest.YehuGoKit::Param
+  public init(uid: Swift::Int64, token: Swift::String, chessID: Swift::String = "", param: YehuGoKit::CGIPositionalJudgementRequest.YehuGoKit::Param)
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct CGIPositionalJudgementResponse : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public struct Param : Swift::Codable, Swift::Equatable, Swift::Sendable {
+    public var result: Swift::Int?
+    public var resultstr: Swift::String?
+    public var fKomi: Swift::Double?
+    public var blackPoints: Swift::Double?
+    public var whitePoints: Swift::Double?
+    public var blackCapture: Swift::Int?
+    public var whiteCapture: Swift::Int?
+    public var judgeResultString: Swift::String?
+    public var chinaResultString: Swift::String?
+    public var boardSize: Swift::Int?
+    public var shuZi: Swift::Double?
+    public static func == (a: YehuGoKit::CGIPositionalJudgementResponse.YehuGoKit::Param, b: YehuGoKit::CGIPositionalJudgementResponse.YehuGoKit::Param) -> Swift::Bool
+    public func encode(to encoder: any Swift::Encoder) throws
+    public init(from decoder: any Swift::Decoder) throws
+  }
+  public var result: Swift::Int
+  public var maxFreeCount: Swift::Int?
+  public var costMoney: Swift::Int?
+  public var posJudgeRsp: YehuGoKit::CGIPositionalJudgementResponse.YehuGoKit::Param?
+  public static func == (a: YehuGoKit::CGIPositionalJudgementResponse, b: YehuGoKit::CGIPositionalJudgementResponse) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct AICandidateMove : Swift::Codable, Swift::Equatable, Swift::Identifiable, Swift::Sendable {
+  public var id: Swift::String {
+    get
+  }
+  public var x: Swift::Int
+  public var y: Swift::Int
+  public var isPass: Swift::Bool
+  public var winRatePercent: Swift::Double
+  public var scoreLead: Swift::Double
+  public var visits: Swift::Int
+  public var rank: Swift::Int
+  public var pv: [Swift::String]
+  public var prior: Swift::Double?
+  public var humanPrior: Swift::Double?
+  public var lcb: Swift::Double?
+  public var pvVisits: [Swift::Int]?
+  public var scoreStdev: Swift::Double?
+  public var ownershipGrid: [[Swift::Double]]?
+  public init(x: Swift::Int, y: Swift::Int, winRatePercent: Swift::Double, scoreLead: Swift::Double, visits: Swift::Int, rank: Swift::Int, pv: [Swift::String] = [], isPass: Swift::Bool = false, prior: Swift::Double? = nil, humanPrior: Swift::Double? = nil, lcb: Swift::Double? = nil, pvVisits: [Swift::Int]? = nil, scoreStdev: Swift::Double? = nil, ownershipGrid: [[Swift::Double]]? = nil)
+  public init(from decoder: any Swift::Decoder) throws
+  public var coordLabel: Swift::String {
+    get
+  }
+  public func coordLabel(boardSize: Swift::Int) -> Swift::String
+  public static func == (a: YehuGoKit::AICandidateMove, b: YehuGoKit::AICandidateMove) -> Swift::Bool
+  public typealias ID = Swift::String
+  public func encode(to encoder: any Swift::Encoder) throws
+}
+public struct JueyiWinRatePoint : Swift::Equatable, Swift::Identifiable, Swift::Sendable {
+  public var id: Swift::Int {
+    get
+  }
+  public var moveNumber: Swift::Int
+  public var blackWinRate: Swift::Double
+  public var scoreLead: Swift::Double
+  public init(moveNumber: Swift::Int, blackWinRate: Swift::Double, scoreLead: Swift::Double = 0)
+  public static func == (a: YehuGoKit::JueyiWinRatePoint, b: YehuGoKit::JueyiWinRatePoint) -> Swift::Bool
+  public typealias ID = Swift::Int
+}
+public struct JueyiReportWinRateStat : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public var total: Swift::Int?
+  public var level5: Swift::Int?
+  public var level4: Swift::Int?
+  public var level3: Swift::Int?
+  public var level2: Swift::Int?
+  public var level1: Swift::Int?
+  public var winrateLose: Swift::Double?
+  public var passPlayer: Swift::String?
+  public var maxLoseRound: Swift::Int?
+  public var lastRound: Swift::Int?
+  public static func == (a: YehuGoKit::JueyiReportWinRateStat, b: YehuGoKit::JueyiReportWinRateStat) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct HttpJueyiReportResultResponse : Swift::Equatable, Swift::Sendable {
+  public var result: Swift::Int
+  public var points: [YehuGoKit::JueyiWinRatePoint]
+  public var blackStat: YehuGoKit::JueyiReportWinRateStat?
+  public var whiteStat: YehuGoKit::JueyiReportWinRateStat?
+  public var rawJSON: Swift::String
+  public init(result: Swift::Int, points: [YehuGoKit::JueyiWinRatePoint], blackStat: YehuGoKit::JueyiReportWinRateStat?, whiteStat: YehuGoKit::JueyiReportWinRateStat?, rawJSON: Swift::String)
+  public static func == (a: YehuGoKit::HttpJueyiReportResultResponse, b: YehuGoKit::HttpJueyiReportResultResponse) -> Swift::Bool
+}
+public struct JueyiHistoryItem : Swift::Identifiable, Swift::Equatable, Swift::Sendable {
+  public var id: Swift::String {
+    get
+  }
+  public var chessID: Swift::String
+  public var blackNick: Swift::String
+  public var whiteNick: Swift::String
+  public var status: Swift::Int
+  public var startTime: Swift::Int64
+  public var statusDisplay: Swift::String {
+    get
+  }
+  public static func == (a: YehuGoKit::JueyiHistoryItem, b: YehuGoKit::JueyiHistoryItem) -> Swift::Bool
+  public typealias ID = Swift::String
+}
+public struct AutoRecognitionGoResponse : Swift::Codable, Swift::Equatable, Swift::Sendable {
+  public var retcode: Swift::Int?
+  public var resultstr: Swift::String?
+  public var accuracy: Swift::Double?
+  public var recognition: Swift::String?
+  public var blackgo: Swift::Int?
+  public var qichuan: Swift::String?
+  public var positionjudge: Swift::String?
+  public var showstr: Swift::String?
+  public var costtime: Swift::Double?
+  public var isSuccess: Swift::Bool {
+    get
+  }
+  public static func == (a: YehuGoKit::AutoRecognitionGoResponse, b: YehuGoKit::AutoRecognitionGoResponse) -> Swift::Bool
+  public func encode(to encoder: any Swift::Encoder) throws
+  public init(from decoder: any Swift::Decoder) throws
+}
+public struct NewJueyiReplayRequest : Swift::Equatable, Swift::Sendable {
+  public var uid: Swift::Int64
+  public var qipuID: Swift::String
+  public var qipuType: Swift::Int32
+  public init(uid: Swift::Int64, qipuID: Swift::String, qipuType: Swift::Int32 = 0)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func == (a: YehuGoKit::NewJueyiReplayRequest, b: YehuGoKit::NewJueyiReplayRequest) -> Swift::Bool
+}
+public struct NewJueyiReplayResponse : Swift::Equatable, Swift::Sendable {
+  public var result: Swift::Int32
+  public var resultStr: Swift::String
+  public var qipuID: Swift::String
+  public var winRates: [Swift::Double]
+  public var scoreLeads: [Swift::Double]
+  public var recLeftTimes: Swift::Int32
+  public var recUseTimes: Swift::Int32
+  public var scoreCount: Swift::Int32
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::NewJueyiReplayResponse
+  public var curvePoints: [YehuGoKit::JueyiWinRatePoint] {
+    get
+  }
+  public static func == (a: YehuGoKit::NewJueyiReplayResponse, b: YehuGoKit::NewJueyiReplayResponse) -> Swift::Bool
+}
+public struct JueyiReportStatusResponse : Swift::Equatable, Swift::Sendable {
+  public var result: Swift::Int32
+  public var status: Swift::Int32
+  public var waitingTimeMinutes: Swift::Int32
+  public var chessID: Swift::String
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::JueyiReportStatusResponse
+  public static func == (a: YehuGoKit::JueyiReportStatusResponse, b: YehuGoKit::JueyiReportStatusResponse) -> Swift::Bool
+}
+public struct PlayAgainstAIRequest : Swift::Equatable, Swift::Sendable {
+  public var uid: Swift::Int64
+  public var grade: Swift::Int32
+  public var boardSize: Swift::Int32
+  public var color: Swift::Int32
+  public var handicap: Swift::Int32
+  public var rule: Swift::Int32
+  public var language: Swift::Int32
+  public var areaCode: Swift::String
+  public var channel: Swift::Int32
+  public init(uid: Swift::Int64, grade: Swift::Int32 = 20, boardSize: Swift::Int32 = 19, color: Swift::Int32 = 1, handicap: Swift::Int32 = 0, rule: Swift::Int32 = 1, language: Swift::Int32 = 0, areaCode: Swift::String = "CN", channel: Swift::Int32 = 1002)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func == (a: YehuGoKit::PlayAgainstAIRequest, b: YehuGoKit::PlayAgainstAIRequest) -> Swift::Bool
+}
+public struct PlayAgainstAIResponse : Swift::Equatable, Swift::Sendable {
+  public var result: Swift::Int32
+  public var roomKey: YehuGoKit::GameRoomKey?
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::PlayAgainstAIResponse
+  public static func == (a: YehuGoKit::PlayAgainstAIResponse, b: YehuGoKit::PlayAgainstAIResponse) -> Swift::Bool
+}
+public struct AgainstAICountResponse : Swift::Equatable, Swift::Sendable {
+  public var result: Swift::Int32
+  public var memberLevel: Swift::Int32
+  public var count: Swift::Int32
+  public var chessVIP: Swift::Int32
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::AgainstAICountResponse
+  public static func == (a: YehuGoKit::AgainstAICountResponse, b: YehuGoKit::AgainstAICountResponse) -> Swift::Bool
+}
+public struct AICoachInfoResponse : Swift::Equatable, Swift::Sendable {
+  public var result: Swift::Int32
+  public var canView: Swift::Bool
+  public var canGetFree: Swift::Bool
+  public var hide: Swift::Bool
+  public var roomKey: YehuGoKit::GameRoomKey?
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::AICoachInfoResponse
+  public static func == (a: YehuGoKit::AICoachInfoResponse, b: YehuGoKit::AICoachInfoResponse) -> Swift::Bool
+}
+extension YehuGoKit::NewJueyiReplayRequest : YehuGoKit::FGWRPCRequest {
+  public typealias Response = YehuGoKit::NewJueyiReplayResponse
+  public var serverType: Swift::UInt32 {
+    get
+  }
+  public var messageID: Swift::Int32 {
+    get
+  }
+  public var timeoutSeconds: Swift::Double {
+    get
+  }
+  public func encodeBody() -> Foundation::Data
+  public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::NewJueyiReplayResponse
+}
+public struct JueyiReportStatusRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::FGWRPCRequest {
+  public typealias Response = YehuGoKit::JueyiReportStatusResponse
+  public var uid: Swift::Int64
+  public var chessID: Swift::String
+  public var serverType: Swift::UInt32 {
+    get
+  }
+  public var messageID: Swift::Int32 {
+    get
+  }
+  public init(uid: Swift::Int64, chessID: Swift::String)
+  public func encodeBody() -> Foundation::Data
+  public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::JueyiReportStatusResponse
+  public static func == (a: YehuGoKit::JueyiReportStatusRequest, b: YehuGoKit::JueyiReportStatusRequest) -> Swift::Bool
+}
+extension YehuGoKit::PlayAgainstAIRequest : YehuGoKit::FGWRPCRequest {
+  public typealias Response = YehuGoKit::PlayAgainstAIResponse
+  public var serverType: Swift::UInt32 {
+    get
+  }
+  public var messageID: Swift::Int32 {
+    get
+  }
+  public var timeoutSeconds: Swift::Double {
+    get
+  }
+  public func encodeBody() -> Foundation::Data
+  public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::PlayAgainstAIResponse
+}
+public struct AgainstAICountRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::FGWRPCRequest {
+  public typealias Response = YehuGoKit::AgainstAICountResponse
+  public var uid: Swift::Int64
+  public var language: Swift::Int32
+  public var areaCode: Swift::String
+  public var channelCode: Swift::Int32
+  public var serverType: Swift::UInt32 {
+    get
+  }
+  public var messageID: Swift::Int32 {
+    get
+  }
+  public init(uid: Swift::Int64, language: Swift::Int32 = 0, areaCode: Swift::String = "CN", channelCode: Swift::Int32 = 1002)
+  public func encodeBody() -> Foundation::Data
+  public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::AgainstAICountResponse
+  public static func == (a: YehuGoKit::AgainstAICountRequest, b: YehuGoKit::AgainstAICountRequest) -> Swift::Bool
+}
+public struct AICoachInfoRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::FGWRPCRequest {
+  public typealias Response = YehuGoKit::AICoachInfoResponse
+  public var uid: Swift::Int64
+  public var opponentUID: Swift::Int64
+  public var roomKey: YehuGoKit::GameRoomKey
+  public var serverType: Swift::UInt32 {
+    get
+  }
+  public var messageID: Swift::Int32 {
+    get
+  }
+  public init(uid: Swift::Int64, opponentUID: Swift::Int64, roomKey: YehuGoKit::GameRoomKey)
+  public func encodeBody() -> Foundation::Data
+  public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::AICoachInfoResponse
+  public static func == (a: YehuGoKit::AICoachInfoRequest, b: YehuGoKit::AICoachInfoRequest) -> Swift::Bool
+}
 public enum OBMemberMessageID : Swift::Int32, Swift::Sendable {
   case userEnterRoom
   case userLeaveRoom
@@ -2699,6 +3437,7 @@ public struct BroadcastUserInfo : Swift::Equatable, Swift::Identifiable, Swift::
   public var uid: Swift::Int64
   public var nick: Swift::String
   public var grade: Swift::Int32
+  public var identity: Swift::Int32
   public var stoneColor: YehuGoKit::ProtoStoneColor
   public var country: Swift::Int32
   public var globalNick: Swift::String
@@ -2709,7 +3448,10 @@ public struct BroadcastUserInfo : Swift::Equatable, Swift::Identifiable, Swift::
   public var rankDisplay: Swift::String {
     get
   }
-  public init(uid: Swift::Int64 = 0, nick: Swift::String = "", grade: Swift::Int32 = 0, stoneColor: YehuGoKit::ProtoStoneColor = .empty, country: Swift::Int32 = 86, globalNick: Swift::String = "", isAI: Swift::Bool = false)
+  public var isProfessional: Swift::Bool {
+    get
+  }
+  public init(uid: Swift::Int64 = 0, nick: Swift::String = "", grade: Swift::Int32 = 0, identity: Swift::Int32 = 0, stoneColor: YehuGoKit::ProtoStoneColor = .empty, country: Swift::Int32 = 86, globalNick: Swift::String = "", isAI: Swift::Bool = false)
   public func toProtoGameUserInfo(defaultColor: YehuGoKit::ProtoStoneColor = .empty) -> YehuGoKit::ProtoGameUserInfo
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::BroadcastUserInfo
   public static func == (a: YehuGoKit::BroadcastUserInfo, b: YehuGoKit::BroadcastUserInfo) -> Swift::Bool
@@ -2741,7 +3483,10 @@ public struct LiveRoomBrief : Swift::Equatable, Swift::Hashable, Swift::Identifi
   public var title: Swift::String
   public var chessID: Swift::UInt64
   public var boardSnapshot: Swift::String
-  public init(order: Swift::Int32, roomKey: YehuGoKit::GameRoomKey, broadcastServer: YehuGoKit::BroadcastServerNode, users: [YehuGoKit::BroadcastUserInfo], state: Swift::Int32, obCount: Swift::Int32, moveNum: Swift::Int32, blackWinrate: Swift::Int32, title: Swift::String, chessID: Swift::UInt64, pcObCount: Swift::Int32 = 0, roundNum: Swift::Int32 = 0, hasBlackWinrate: Swift::Bool = false, boardSnapshot: Swift::String = "")
+  public var betState: Swift::Int32
+  public var allowBet: Swift::Bool?
+  public var gameNo: Swift::Int64
+  public init(order: Swift::Int32, roomKey: YehuGoKit::GameRoomKey, broadcastServer: YehuGoKit::BroadcastServerNode, users: [YehuGoKit::BroadcastUserInfo], state: Swift::Int32, obCount: Swift::Int32, moveNum: Swift::Int32, blackWinrate: Swift::Int32, title: Swift::String, chessID: Swift::UInt64, pcObCount: Swift::Int32 = 0, roundNum: Swift::Int32 = 0, hasBlackWinrate: Swift::Bool = false, boardSnapshot: Swift::String = "", betState: Swift::Int32 = 0, allowBet: Swift::Bool? = nil, gameNo: Swift::Int64 = 0)
   public var id: Swift::String {
     get
   }
@@ -3519,7 +4264,9 @@ public enum FGWPushEvent : Swift::Sendable {
   case calculateConfirm(YehuGoKit::CalculateConfirmNotify)
   case calculateAnswer(YehuGoKit::CalculateAnswerNotify)
   case drawConfirm(YehuGoKit::DrawConfirmNotify)
+  case drawAnswer(YehuGoKit::DrawAnswerNotify)
   case admitWinConfirm(YehuGoKit::AdmitWinConfirmNotify)
+  case admitWinAnswer(YehuGoKit::AdmitWinAnswerNotify)
   case gameJudgingState(YehuGoKit::GameJudgingStateNotify)
   case judgmentFormsResult(YehuGoKit::JudgmentFormsResultNotify)
   case continueGameRequest(YehuGoKit::ContinueGameReqNotify)
@@ -3544,11 +4291,15 @@ public enum FGWPushEvent : Swift::Sendable {
   case redPacket(YehuGoKit::RedPacketNotify)
   case roomChatMessage(YehuGoKit::RoomChatMessage)
   case chatRoomSystemNotify(YehuGoKit::ChatRoomSystemNotify)
+  case chatRoomClosed(YehuGoKit::ChatRoomCloseNotify)
+  case chatRoomAnnouncement(YehuGoKit::ChatRoomAnnouncementNotify)
   case privateChatMessage(YehuGoKit::PrivateChatMessage)
+  case lobbyUserListChunk(YehuGoKit::SubscribeLobbyResponse)
   case lobbyUserCount(YehuGoKit::LobbyUserCountNotify)
   case userEnterLobby(YehuGoKit::UserEnterLobbyNotify)
   case userExitLobby(YehuGoKit::UserExitLobbyNotify)
   case lobbyUserInfoChange(YehuGoKit::LobbyUserInfoChangeNotify)
+  case roomUserListChunk(YehuGoKit::SubscribeRoomUserListResponse)
   case roomUserCount(YehuGoKit::RoomUserCountNotify)
   case userEnterRoom(YehuGoKit::UserEnterRoomNotify)
   case userExitRoom(YehuGoKit::UserExitRoomNotify)
@@ -3592,6 +4343,7 @@ public actor FGWSessionClient {
   nonisolated public func clearPacketTrace()
   public func registerPushDecoder(serverType: YehuGoKit::ConstCfgServerType? = nil, messageID: Swift::Int32, decoder: @escaping YehuGoKit::FGWPushRouter.YehuGoKit::Decoder)
   public func currentStatus() -> YehuGoKit::FGWSessionStatus?
+  public func currentCredentials() -> (uid: Swift::Int64, sessionToken: Swift::String, accountType: Swift::UInt32)?
   public func connectAndLogin(host: Swift::String, port: Swift::UInt16, uid: Swift::Int64, sessionToken: Swift::String, accountType: Swift::UInt32 = 0, heartbeatIntervalSeconds: Swift::Double = 15.0, timeoutSeconds: Swift::Double = 6.0) async throws -> YehuGoKit::FGWLoginResponse
   public func reconnect(sessionTokenOverride: Swift::String? = nil, timeoutSeconds: Swift::Double = 6.0) async throws -> YehuGoKit::FGWLoginResponse
   public func updateSession(timeoutSeconds: Swift::Double = 6.0) async throws -> YehuGoKit::FGWUpdateSessionResponse
@@ -4096,6 +4848,9 @@ public struct GameRoomKey : Swift::Equatable, Swift::Hashable, Swift::Sendable {
   public var routingServerID: Swift::UInt32 {
     get
   }
+  public var isLegacyPCLobbyRoom: Swift::Bool {
+    get
+  }
   public var isValid: Swift::Bool {
     get
   }
@@ -4142,6 +4897,9 @@ public struct ProtoGameRule : Swift::Equatable, Swift::Sendable {
   public var dumiaoTime: Swift::Int32
   public var dumiaoNum: Swift::Int32
   public var whiteUID: Swift::Int64
+  public var isHandicapGame: Swift::Bool {
+    get
+  }
   public init(boardSize: Swift::Int32 = 19, playingType: Swift::Int32 = 0, handicap: Swift::Int32 = 0, komi: Swift::Int32 = 375, blackUID: Swift::Int64 = 0, jushiTime: Swift::Int32 = 60, dumiaoTime: Swift::Int32 = 30, dumiaoNum: Swift::Int32 = 3, whiteUID: Swift::Int64 = 0)
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::ProtoGameRule
   public func encodeProtobuf() -> Foundation::Data
@@ -4157,6 +4915,7 @@ public struct ProtoGameUserInfo : Swift::Equatable, Swift::Identifiable, Swift::
   public var remainingDumiaoTime: Swift::Int32
   public var globalName: Swift::String
   public var country: Swift::Int32
+  public var occupation: Swift::Int32
   public var chairID: Swift::Int32
   public var id: Swift::Int64 {
     get
@@ -4164,7 +4923,10 @@ public struct ProtoGameUserInfo : Swift::Equatable, Swift::Identifiable, Swift::
   public var rankDisplay: Swift::String {
     get
   }
-  public init(uid: Swift::Int64 = 0, nickname: Swift::String = "", grade: Swift::Int32 = 0, stoneColor: YehuGoKit::ProtoStoneColor = .empty, remainingJushiTime: Swift::Int32 = 0, remainingDumiaoNum: Swift::Int32 = 0, remainingDumiaoTime: Swift::Int32 = 0, globalName: Swift::String = "", country: Swift::Int32 = 86, chairID: Swift::Int32 = 0)
+  public var isProfessional: Swift::Bool {
+    get
+  }
+  public init(uid: Swift::Int64 = 0, nickname: Swift::String = "", grade: Swift::Int32 = 0, stoneColor: YehuGoKit::ProtoStoneColor = .empty, remainingJushiTime: Swift::Int32 = 0, remainingDumiaoNum: Swift::Int32 = 0, remainingDumiaoTime: Swift::Int32 = 0, globalName: Swift::String = "", country: Swift::Int32 = 86, occupation: Swift::Int32 = 0, chairID: Swift::Int32 = 0)
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::ProtoGameUserInfo
   public static func == (a: YehuGoKit::ProtoGameUserInfo, b: YehuGoKit::ProtoGameUserInfo) -> Swift::Bool
   public typealias ID = Swift::Int64
@@ -4354,6 +5116,44 @@ public struct FetchGameEnvRequest : Swift::Equatable, Swift::Sendable, YehuGoKit
   public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::FetchGameEnvResponse
   public static func == (a: YehuGoKit::FetchGameEnvRequest, b: YehuGoKit::FetchGameEnvRequest) -> Swift::Bool
 }
+public struct GameSupportSection : Swift::Equatable, Swift::Sendable {
+  public var stage: Swift::Int32
+  public var startHand: Swift::Int32
+  public var endHand: Swift::Int32
+  public var timeLimitSeconds: Swift::Int32
+  public var timeLeftPromptSeconds: Swift::Int32
+  public var timeLeftTolerantSeconds: Swift::Int32
+  public init(stage: Swift::Int32 = 0, startHand: Swift::Int32 = 0, endHand: Swift::Int32 = 0, timeLimitSeconds: Swift::Int32 = 0, timeLeftPromptSeconds: Swift::Int32 = 0, timeLeftTolerantSeconds: Swift::Int32 = 0)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::GameSupportSection
+  public static func == (a: YehuGoKit::GameSupportSection, b: YehuGoKit::GameSupportSection) -> Swift::Bool
+}
+public struct GameSupportLimit : Swift::Equatable, Swift::Sendable {
+  public var singleMinMoney: Swift::Int64
+  public var singleMaxMoney: Swift::Int64
+  public var userTotalMoneyMax: Swift::Int64
+  public var totalMoneyWarning: Swift::Int64
+  public var warningSupportMoneyMax: Swift::Int64
+  public var totalMoneyMax: Swift::Int64
+  public init(singleMinMoney: Swift::Int64 = 0, singleMaxMoney: Swift::Int64 = 0, userTotalMoneyMax: Swift::Int64 = 0, totalMoneyWarning: Swift::Int64 = 0, warningSupportMoneyMax: Swift::Int64 = 0, totalMoneyMax: Swift::Int64 = 0)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::GameSupportLimit
+  public static func == (a: YehuGoKit::GameSupportLimit, b: YehuGoKit::GameSupportLimit) -> Swift::Bool
+}
+public struct GameSupportConfig : Swift::Equatable, Swift::Sendable {
+  public var allowSupport: Swift::Bool
+  public var sections: [YehuGoKit::GameSupportSection]
+  public var supportGameType: Swift::Int32
+  public var allowUseItem: Swift::Bool
+  public var needDutySupport: Swift::Bool
+  public var supportLimit: YehuGoKit::GameSupportLimit?
+  public var validSupportRoundNum: Swift::Int32
+  public var validSupportGameTimeSeconds: Swift::Int32
+  public var maxMatchGameNum: Swift::Int32
+  public init(allowSupport: Swift::Bool = false, sections: [YehuGoKit::GameSupportSection] = [], supportGameType: Swift::Int32 = 0, allowUseItem: Swift::Bool = false, needDutySupport: Swift::Bool = false, supportLimit: YehuGoKit::GameSupportLimit? = nil, validSupportRoundNum: Swift::Int32 = 0, validSupportGameTimeSeconds: Swift::Int32 = 0, maxMatchGameNum: Swift::Int32 = 0)
+  public func stage(forMoveCount moveCount: Swift::Int) -> Swift::Int32?
+  public func preferredQueryStage(forMoveCount moveCount: Swift::Int) -> Swift::Int32?
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::GameSupportConfig
+  public static func == (a: YehuGoKit::GameSupportConfig, b: YehuGoKit::GameSupportConfig) -> Swift::Bool
+}
 public struct FetchGameEnvResponse : Swift::Equatable, Swift::Sendable {
   public var result: Swift::Int32
   public var gameRule: YehuGoKit::ProtoGameRule?
@@ -4362,10 +5162,15 @@ public struct FetchGameEnvResponse : Swift::Equatable, Swift::Sendable {
   public var checkSyn: YehuGoKit::CheckSyn?
   public var gameState: Swift::Int32
   public var roomID: Swift::Int32
+  public var gameNo: Swift::Int64
+  public var roomCreateTime: Swift::Int64
   public var chessIDStr: Swift::String
+  public var serverType: Swift::Int32
+  public var serverID: Swift::Int32
+  public var supportConfig: YehuGoKit::GameSupportConfig?
   public var moveNum: Swift::Int32
   public var roomKey: YehuGoKit::GameRoomKey?
-  public init(result: Swift::Int32 = 0, gameRule: YehuGoKit::ProtoGameRule? = nil, gameUsers: [YehuGoKit::ProtoGameUserInfo] = [], stoneMoves: [YehuGoKit::ProtoStoneMove] = [], checkSyn: YehuGoKit::CheckSyn? = nil, gameState: Swift::Int32 = 0, roomID: Swift::Int32 = 0, chessIDStr: Swift::String = "", moveNum: Swift::Int32 = 0, roomKey: YehuGoKit::GameRoomKey? = nil)
+  public init(result: Swift::Int32 = 0, gameRule: YehuGoKit::ProtoGameRule? = nil, gameUsers: [YehuGoKit::ProtoGameUserInfo] = [], stoneMoves: [YehuGoKit::ProtoStoneMove] = [], checkSyn: YehuGoKit::CheckSyn? = nil, gameState: Swift::Int32 = 0, roomID: Swift::Int32 = 0, gameNo: Swift::Int64 = 0, roomCreateTime: Swift::Int64 = 0, chessIDStr: Swift::String = "", serverType: Swift::Int32 = 0, serverID: Swift::Int32 = 0, supportConfig: YehuGoKit::GameSupportConfig? = nil, moveNum: Swift::Int32 = 0, roomKey: YehuGoKit::GameRoomKey? = nil)
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::FetchGameEnvResponse
   public func toSGFGame() -> YehuGoKit::SGFGame
   public static func == (a: YehuGoKit::FetchGameEnvResponse, b: YehuGoKit::FetchGameEnvResponse) -> Swift::Bool
@@ -4564,19 +5369,21 @@ public struct SetGameResultNotify : Swift::Equatable, Swift::Sendable {
 }
 public struct StartSetPieceNotify : Swift::Equatable, Swift::Sendable {
   public var rule: YehuGoKit::ProtoGameRule?
+  public var gameNo: Swift::Int64
   public var chessID: Swift::Int64
   public var roomID: Swift::Int32
   public var roomCreateTime: Swift::Int64
   public var gameUsers: [YehuGoKit::ProtoGameUserInfo]
   public var serverType: Swift::Int32
   public var serverID: Swift::Int32
+  public var supportConfig: YehuGoKit::GameSupportConfig?
   public var roomKey: YehuGoKit::GameRoomKey?
   public var firstStoneTips: Swift::String
   public var invalidGameDesc: Swift::String
   public var resolvedRoomKey: YehuGoKit::GameRoomKey {
     get
   }
-  public init(rule: YehuGoKit::ProtoGameRule? = nil, chessID: Swift::Int64 = 0, roomID: Swift::Int32 = 0, roomCreateTime: Swift::Int64 = 0, gameUsers: [YehuGoKit::ProtoGameUserInfo] = [], serverType: Swift::Int32 = 31000, serverID: Swift::Int32 = 0, roomKey: YehuGoKit::GameRoomKey? = nil, firstStoneTips: Swift::String = "", invalidGameDesc: Swift::String = "")
+  public init(rule: YehuGoKit::ProtoGameRule? = nil, gameNo: Swift::Int64 = 0, chessID: Swift::Int64 = 0, roomID: Swift::Int32 = 0, roomCreateTime: Swift::Int64 = 0, gameUsers: [YehuGoKit::ProtoGameUserInfo] = [], serverType: Swift::Int32 = 31000, serverID: Swift::Int32 = 0, supportConfig: YehuGoKit::GameSupportConfig? = nil, roomKey: YehuGoKit::GameRoomKey? = nil, firstStoneTips: Swift::String = "", invalidGameDesc: Swift::String = "")
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::StartSetPieceNotify
   public static func == (a: YehuGoKit::StartSetPieceNotify, b: YehuGoKit::StartSetPieceNotify) -> Swift::Bool
 }
@@ -4586,6 +5393,27 @@ public struct CalculateAnswerNotify : Swift::Equatable, Swift::Sendable {
   public var roomKey: YehuGoKit::GameRoomKey?
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::CalculateAnswerNotify
   public static func == (a: YehuGoKit::CalculateAnswerNotify, b: YehuGoKit::CalculateAnswerNotify) -> Swift::Bool
+}
+public struct DrawAnswerNotify : Swift::Equatable, Swift::Sendable {
+  public var result: Swift::Int32
+  public var countdown: YehuGoKit::GameCountdownNotify?
+  public var roomKey: YehuGoKit::GameRoomKey?
+  public var isAccepted: Swift::Bool {
+    get
+  }
+  public init(result: Swift::Int32 = 0, countdown: YehuGoKit::GameCountdownNotify? = nil, roomKey: YehuGoKit::GameRoomKey? = nil)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::DrawAnswerNotify
+  public static func == (a: YehuGoKit::DrawAnswerNotify, b: YehuGoKit::DrawAnswerNotify) -> Swift::Bool
+}
+public struct AdmitWinAnswerNotify : Swift::Equatable, Swift::Sendable {
+  public var result: Swift::Int32
+  public var roomKey: YehuGoKit::GameRoomKey?
+  public var isAccepted: Swift::Bool {
+    get
+  }
+  public init(result: Swift::Int32 = 0, roomKey: YehuGoKit::GameRoomKey? = nil)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::AdmitWinAnswerNotify
+  public static func == (a: YehuGoKit::AdmitWinAnswerNotify, b: YehuGoKit::AdmitWinAnswerNotify) -> Swift::Bool
 }
 public struct ContinueGameCancelNotify : Swift::Equatable, Swift::Sendable {
   public var roomKey: YehuGoKit::GameRoomKey?
@@ -5642,6 +6470,202 @@ public struct LiveSubscriptionResponse : Swift::Equatable, Swift::Sendable {
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LiveSubscriptionResponse
   public static func == (a: YehuGoKit::LiveSubscriptionResponse, b: YehuGoKit::LiveSubscriptionResponse) -> Swift::Bool
 }
+public enum LegacyTransitOuterMessageID : Swift::Int16, Swift::Sendable {
+  case heartBeat
+  case logicalCommand
+  case registerTransitServer
+  case logicalResponse
+  public init?(rawValue: Swift::Int16)
+  public typealias RawValue = Swift::Int16
+  public var rawValue: Swift::Int16 {
+    get
+  }
+}
+public enum LegacyTransitInnerMessageID : Swift::Int32, Swift::Sendable {
+  case getBetFeeConfigResponse
+  case getBetSummary2Request
+  case getBetSummary2Response
+  case getBetStageDetailRequest
+  case getBetStageDetailResponse
+  case getBetRatioRequest
+  case getBetRatioResponse
+  case mobileBetRequest
+  case mobileBetResponse
+  case mobileLoginBeforeBetRequest
+  case mobileLoginBeforeBetResponse
+  case getBetFeeConfigRequest
+  public init?(rawValue: Swift::Int32)
+  public typealias RawValue = Swift::Int32
+  public var rawValue: Swift::Int32 {
+    get
+  }
+}
+public enum LegacySupportStageRule {
+  public static func activeStage(forMoveCount moveCount: Swift::Int, isSingleRange: Swift::Bool = false) -> Swift::Int32?
+  public static func preferredQueryStage(forMoveCount moveCount: Swift::Int, isSingleRange: Swift::Bool = false) -> Swift::Int32
+  public static func clientType(forAccountType accountType: Swift::UInt32) -> Swift::Int32
+}
+public struct LegacyRegisterTransitServerRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable, YehuGoKit::ProtobufDecodable {
+  public var transitServerID: Swift::Int32
+  public init(transitServerID: Swift::Int32 = 1)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyRegisterTransitServerRequest
+  public static func == (a: YehuGoKit::LegacyRegisterTransitServerRequest, b: YehuGoKit::LegacyRegisterTransitServerRequest) -> Swift::Bool
+}
+public struct LegacyLogicalMessageWrap : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable, YehuGoKit::ProtobufDecodable {
+  public var messageID: Swift::Int32
+  public var payload: Foundation::Data
+  public init(messageID: Swift::Int32, payload: Foundation::Data = Data())
+  public func encodeProtobuf() -> Foundation::Data
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyLogicalMessageWrap
+  public static func == (a: YehuGoKit::LegacyLogicalMessageWrap, b: YehuGoKit::LegacyLogicalMessageWrap) -> Swift::Bool
+}
+public struct LegacyTransitEnvelope : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable, YehuGoKit::ProtobufDecodable {
+  public var socketID: Swift::Int64?
+  public var mainBuffer: Foundation::Data
+  public var closeConnection: Swift::Bool
+  public init(socketID: Swift::Int64? = nil, mainBuffer: Foundation::Data = Data(), closeConnection: Swift::Bool = false)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyTransitEnvelope
+  public static func wrap(innerMessageID: YehuGoKit::LegacyTransitInnerMessageID, payload: Foundation::Data) -> Foundation::Data
+  public static func unwrap(_ data: Foundation::Data) throws -> (envelope: YehuGoKit::LegacyTransitEnvelope, logical: YehuGoKit::LegacyLogicalMessageWrap?)
+  public static func == (a: YehuGoKit::LegacyTransitEnvelope, b: YehuGoKit::LegacyTransitEnvelope) -> Swift::Bool
+}
+public struct LegacyMobileLoginBeforeBetRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable, YehuGoKit::ProtobufDecodable {
+  public var muid: Swift::Int64
+  public var ciphertext: Foundation::Data
+  public init(muid: Swift::Int64, ciphertext: Foundation::Data)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyMobileLoginBeforeBetRequest
+  public static func == (a: YehuGoKit::LegacyMobileLoginBeforeBetRequest, b: YehuGoKit::LegacyMobileLoginBeforeBetRequest) -> Swift::Bool
+}
+public struct LegacyMobileLoginBeforeBetResponse : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufDecodable {
+  public var uid: Swift::Int64
+  public var result: Swift::Int32
+  public var isSuccess: Swift::Bool {
+    get
+  }
+  public init(uid: Swift::Int64 = 0, result: Swift::Int32 = 0)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyMobileLoginBeforeBetResponse
+  public static func == (a: YehuGoKit::LegacyMobileLoginBeforeBetResponse, b: YehuGoKit::LegacyMobileLoginBeforeBetResponse) -> Swift::Bool
+}
+public struct LegacyGetBetInfoRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable, YehuGoKit::ProtobufDecodable {
+  public var uid: Swift::Int64
+  public var roomNo: Swift::Int32
+  public var stage: Swift::Int32
+  public var ciphertext: Foundation::Data?
+  public init(uid: Swift::Int64, roomNo: Swift::Int32, stage: Swift::Int32, ciphertext: Foundation::Data? = nil)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyGetBetInfoRequest
+  public static func == (a: YehuGoKit::LegacyGetBetInfoRequest, b: YehuGoKit::LegacyGetBetInfoRequest) -> Swift::Bool
+}
+public struct LegacyRoomBetEntry : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable, YehuGoKit::ProtobufDecodable {
+  public var bettorName: Swift::String
+  public var stage: Swift::Int32
+  public var betUID: Swift::Int64
+  public var amount: Swift::Int64
+  public var itemID: Swift::Int32
+  public var itemCount: Swift::Int32
+  public var bettorClientType: Swift::Int32
+  public var playerUID: Swift::Int64
+  public var key: Swift::String
+  public var betFlag: Swift::Int32
+  public var betTime: Swift::Int64
+  public init(bettorName: Swift::String = "", stage: Swift::Int32 = 0, betUID: Swift::Int64 = 0, amount: Swift::Int64 = 0, itemID: Swift::Int32 = 0, itemCount: Swift::Int32 = 0, bettorClientType: Swift::Int32 = 0, playerUID: Swift::Int64 = 0, key: Swift::String = "", betFlag: Swift::Int32 = 0, betTime: Swift::Int64 = 0)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyRoomBetEntry
+  public func toSupportBetUserInfo(defaultStage: Swift::Int32, resolvedTargetUID: Swift::Int64) -> YehuGoKit::SupportBetUserInfo
+  public static func == (a: YehuGoKit::LegacyRoomBetEntry, b: YehuGoKit::LegacyRoomBetEntry) -> Swift::Bool
+}
+public struct LegacyRoomBetSummary : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable, YehuGoKit::ProtobufDecodable {
+  public var stage: Swift::Int32
+  public var blackCount: Swift::Int32
+  public var whiteCount: Swift::Int32
+  public var blackTotal: Swift::Int64
+  public var whiteTotal: Swift::Int64
+  public var blackOdd: Swift::Double
+  public var whiteOdd: Swift::Double
+  public var blackFans: [YehuGoKit::LegacyRoomBetEntry]
+  public var whiteFans: [YehuGoKit::LegacyRoomBetEntry]
+  public var blackKey: Swift::String
+  public var whiteKey: Swift::String
+  public init(stage: Swift::Int32 = 0, blackCount: Swift::Int32 = 0, whiteCount: Swift::Int32 = 0, blackTotal: Swift::Int64 = 0, whiteTotal: Swift::Int64 = 0, blackOdd: Swift::Double = 0, whiteOdd: Swift::Double = 0, blackFans: [YehuGoKit::LegacyRoomBetEntry] = [], whiteFans: [YehuGoKit::LegacyRoomBetEntry] = [], blackKey: Swift::String = "", whiteKey: Swift::String = "")
+  public func encodeProtobuf() -> Foundation::Data
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyRoomBetSummary
+  public static func == (a: YehuGoKit::LegacyRoomBetSummary, b: YehuGoKit::LegacyRoomBetSummary) -> Swift::Bool
+}
+public struct LegacyBetSummary2Response : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable, YehuGoKit::ProtobufDecodable {
+  public var errorCode: Swift::Int32
+  public var uid: Swift::Int64
+  public var roomNo: Swift::Int32
+  public var betSummaries: [YehuGoKit::LegacyRoomBetSummary]
+  public var amount: Swift::Int64
+  public var expectingAmount: Swift::Int64
+  public var remainderTimes: Swift::Int32
+  public var betBlack: Swift::Bool?
+  public init(errorCode: Swift::Int32 = 0, uid: Swift::Int64 = 0, roomNo: Swift::Int32 = 0, betSummaries: [YehuGoKit::LegacyRoomBetSummary] = [], amount: Swift::Int64 = 0, expectingAmount: Swift::Int64 = 0, remainderTimes: Swift::Int32 = 0, betBlack: Swift::Bool? = nil)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyBetSummary2Response
+  public func toSupportBetInfoResponse(roomKey: YehuGoKit::GameRoomKey, gameNo: Swift::Int64, requestedStage: Swift::Int32, blackUID: Swift::Int64 = 0, whiteUID: Swift::Int64 = 0, localUID: Swift::Int64 = 0, localNickname: Swift::String = "", isStageEnded: Swift::Bool = false) -> YehuGoKit::SupportBetInfoResponse
+  public static func == (a: YehuGoKit::LegacyBetSummary2Response, b: YehuGoKit::LegacyBetSummary2Response) -> Swift::Bool
+}
+public struct LegacyGetBetStageDetailRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable {
+  public var uid: Swift::Int64
+  public var roomNo: Swift::Int32
+  public var stage: Swift::Int32
+  public var startPos: Swift::Int32
+  public var requestCount: Swift::Int32
+  public init(uid: Swift::Int64, roomNo: Swift::Int32, stage: Swift::Int32, startPos: Swift::Int32 = 0, requestCount: Swift::Int32 = 100)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func == (a: YehuGoKit::LegacyGetBetStageDetailRequest, b: YehuGoKit::LegacyGetBetStageDetailRequest) -> Swift::Bool
+}
+public struct LegacyRoomBetStageDetailResponse : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufDecodable {
+  public var errorCode: Swift::Int32
+  public var stage: Swift::Int32
+  public var blackFans: [YehuGoKit::LegacyRoomBetEntry]
+  public var whiteFans: [YehuGoKit::LegacyRoomBetEntry]
+  public init(errorCode: Swift::Int32 = 0, stage: Swift::Int32 = 0, blackFans: [YehuGoKit::LegacyRoomBetEntry] = [], whiteFans: [YehuGoKit::LegacyRoomBetEntry] = [])
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyRoomBetStageDetailResponse
+  public static func == (a: YehuGoKit::LegacyRoomBetStageDetailResponse, b: YehuGoKit::LegacyRoomBetStageDetailResponse) -> Swift::Bool
+}
+public struct LegacyBetRatioResponse : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufDecodable {
+  public var errorCode: Swift::Int32
+  public var stage: Swift::Int32
+  public var blackTotal: Swift::Int64
+  public var whiteTotal: Swift::Int64
+  public var supportSide: Swift::Int32
+  public init(errorCode: Swift::Int32 = 0, stage: Swift::Int32 = 0, blackTotal: Swift::Int64 = 0, whiteTotal: Swift::Int64 = 0, supportSide: Swift::Int32 = 0)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyBetRatioResponse
+  public static func == (a: YehuGoKit::LegacyBetRatioResponse, b: YehuGoKit::LegacyBetRatioResponse) -> Swift::Bool
+}
+public struct LegacyMobileBetRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable, YehuGoKit::ProtobufDecodable {
+  public var uid: Swift::Int64
+  public var roomNo: Swift::Int32
+  public var betUID: Swift::Int64
+  public var amount: Swift::Int32
+  public var stage: Swift::Int32
+  public var gameNo: Swift::Int64
+  public var bettorName: Swift::String
+  public var clientType: Swift::Int32
+  public var ciphertext: Foundation::Data
+  public var itemID: Swift::Int32
+  public var itemCount: Swift::Int32
+  public init(uid: Swift::Int64, roomNo: Swift::Int32, betUID: Swift::Int64, amount: Swift::Int32, stage: Swift::Int32, gameNo: Swift::Int64 = 0, bettorName: Swift::String = "", clientType: Swift::Int32 = PCChatClientType.iosGuest.rawValue, ciphertext: Foundation::Data, itemID: Swift::Int32 = 0, itemCount: Swift::Int32 = 0)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyMobileBetRequest
+  public static func == (a: YehuGoKit::LegacyMobileBetRequest, b: YehuGoKit::LegacyMobileBetRequest) -> Swift::Bool
+}
+public struct LegacyMobileBetResponse : Swift::Equatable, Swift::Sendable, YehuGoKit::ProtobufEncodable, YehuGoKit::ProtobufDecodable {
+  public var errorCode: Swift::Int32
+  public var uid: Swift::Int64
+  public var roomNo: Swift::Int32
+  public var paraVal: Swift::Int64
+  public init(errorCode: Swift::Int32 = 0, uid: Swift::Int64 = 0, roomNo: Swift::Int32 = 0, paraVal: Swift::Int64 = 0)
+  public func encodeProtobuf() -> Foundation::Data
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LegacyMobileBetResponse
+  public func toSupportBetResponse(roomKey: YehuGoKit::GameRoomKey, gameNo: Swift::Int64, stage: Swift::Int32, targetUID: Swift::Int64, money: Swift::Int64, item: YehuGoKit::SupportBetItem? = nil, localUID: Swift::Int64 = 0, bettorName: Swift::String = "") -> YehuGoKit::SupportBetResponse
+  public static func == (a: YehuGoKit::LegacyMobileBetResponse, b: YehuGoKit::LegacyMobileBetResponse) -> Swift::Bool
+}
 public enum UserListMgrMessageID : Swift::Int32, Swift::Sendable {
   case fetchAllRoomList
   case roomPlayerTick
@@ -5724,6 +6748,7 @@ public struct LobbyPlayerEntry : Swift::Equatable, Swift::Identifiable, Swift::S
   public var isTop: Swift::Bool
   public var flyCutterGrade: Swift::Int32
   public var flyCutterOccupation: Swift::Int32
+  public static func == (lhs: YehuGoKit::LobbyPlayerEntry, rhs: YehuGoKit::LobbyPlayerEntry) -> Swift::Bool
   public var id: Swift::Int64 {
     get
   }
@@ -5733,10 +6758,10 @@ public struct LobbyPlayerEntry : Swift::Equatable, Swift::Identifiable, Swift::S
   public var rankDisplay: Swift::String {
     get
   }
+  public func merged(with incoming: YehuGoKit::LobbyPlayerEntry) -> YehuGoKit::LobbyPlayerEntry
   public func toRoomSpectatorInfo() -> YehuGoKit::RoomSpectatorInfo
   public init(uid: Swift::Int64 = 0, username: Swift::String = "", nickname: Swift::String = "", grade: Swift::Int32 = 0, country: Swift::Int32 = 0, clubID: Swift::Int32 = 0, canInvite: Swift::Bool = false, rankingPoint: Swift::Int32 = 0, status: YehuGoKit::LobbyPlayerStatus = .idle, totalWon: Swift::Int32 = 0, totalLost: Swift::Int32 = 0, totalDrawn: Swift::Int32 = 0, avatarID: Swift::Int32 = 0, ranking: Swift::Int32 = 0, gender: Swift::Int32 = 0, isGM: Swift::Bool = false, vipLevel: Swift::Int32 = 0, money: Swift::Int64 = 0, isGuest: Swift::Bool = false, occupation: Swift::Int32 = 0, memberType: Swift::Int32 = 0, memberEndDate: Swift::Int64 = 0, avatarMD5: Swift::String = "", aiCertification: Swift::Int32 = 0, amateurCertification: Swift::Int32 = 0, isTop: Swift::Bool = false, flyCutterGrade: Swift::Int32 = 0, flyCutterOccupation: Swift::Int32 = 0)
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::LobbyPlayerEntry
-  public static func == (a: YehuGoKit::LobbyPlayerEntry, b: YehuGoKit::LobbyPlayerEntry) -> Swift::Bool
   public typealias ID = Swift::Int64
 }
 public struct RoomUserListItem : Swift::Equatable, Swift::Identifiable, Swift::Sendable {
@@ -6244,6 +7269,68 @@ public struct PCChatSendMessageResponse : Swift::Equatable, Swift::Sendable {
   public init(rspdUID: Swift::Int64 = 0, serverID: Swift::Int32 = 0, roomID: Swift::Int32 = 0, retCode: Swift::Int32 = 0, chatFrequency: Swift::Int32 = 0, jinYanRemainTime: Swift::Int32 = 0)
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::PCChatSendMessageResponse
   public static func == (a: YehuGoKit::PCChatSendMessageResponse, b: YehuGoKit::PCChatSendMessageResponse) -> Swift::Bool
+}
+public struct PCChatSetPieceBranch : Swift::Equatable, Swift::Sendable {
+  public var moveCount: Swift::Int32
+  public var nextStone: Swift::Int32
+  public var startRound: Swift::Int32
+  public var desc: Swift::String
+  public var comment: Swift::String
+  public init(moveCount: Swift::Int32 = 0, nextStone: Swift::Int32 = 0, startRound: Swift::Int32 = 0, desc: Swift::String = "", comment: Swift::String = "")
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::PCChatSetPieceBranch
+  public static func == (a: YehuGoKit::PCChatSetPieceBranch, b: YehuGoKit::PCChatSetPieceBranch) -> Swift::Bool
+}
+public struct PCChatBranchMessage : Swift::Equatable, Swift::Sendable {
+  public var reqUID: Swift::Int64
+  public var serverID: Swift::Int32
+  public var roomID: Swift::Int32
+  public var clientType: Swift::Int32
+  public var country: Swift::Int32
+  public var localName: Swift::String
+  public var foreignName: Swift::String
+  public var userGrade: Swift::Int32
+  public var branch: YehuGoKit::PCChatSetPieceBranch?
+  public var branchType: Swift::Int32
+  public var branchNum: Swift::Int32
+  public var extended: YehuGoKit::PCChatExtendedData?
+  public init(reqUID: Swift::Int64 = 0, serverID: Swift::Int32 = 0, roomID: Swift::Int32 = 0, clientType: Swift::Int32 = 0, country: Swift::Int32 = 0, localName: Swift::String = "", foreignName: Swift::String = "", userGrade: Swift::Int32 = 0, branch: YehuGoKit::PCChatSetPieceBranch? = nil, branchType: Swift::Int32 = 0, branchNum: Swift::Int32 = 0, extended: YehuGoKit::PCChatExtendedData? = nil)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::PCChatBranchMessage
+  public func toRoomChatMessage(activeRoomKey: YehuGoKit::GameRoomKey? = nil) -> YehuGoKit::RoomChatMessage
+  public static func == (a: YehuGoKit::PCChatBranchMessage, b: YehuGoKit::PCChatBranchMessage) -> Swift::Bool
+}
+public struct PCChatGMPunishResponse : Swift::Equatable, Swift::Sendable {
+  public var gmUID: Swift::Int64
+  public var clientType: Swift::Int32
+  public var punishUID: Swift::Int64
+  public var punishType: Swift::Int32
+  public var punishName: Swift::String
+  public var broadcastType: Swift::Int32
+  public var roomNo: Swift::Int32
+  public var serverID: Swift::Int32
+  public var jinYanTime: Swift::Int32
+  public var tiChuTime: Swift::Int32
+  public var punishNickname: Swift::String
+  public var punishGlobalName: Swift::String
+  public var punishCountry: Swift::Int32
+  public var displayTargetName: Swift::String {
+    get
+  }
+  public var summaryText: Swift::String {
+    get
+  }
+  public init(gmUID: Swift::Int64 = 0, clientType: Swift::Int32 = 0, punishUID: Swift::Int64 = 0, punishType: Swift::Int32 = 0, punishName: Swift::String = "", broadcastType: Swift::Int32 = 0, roomNo: Swift::Int32 = 0, serverID: Swift::Int32 = 0, jinYanTime: Swift::Int32 = 0, tiChuTime: Swift::Int32 = 0, punishNickname: Swift::String = "", punishGlobalName: Swift::String = "", punishCountry: Swift::Int32 = 0)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::PCChatGMPunishResponse
+  public static func == (a: YehuGoKit::PCChatGMPunishResponse, b: YehuGoKit::PCChatGMPunishResponse) -> Swift::Bool
+}
+public struct PCChatAllPeopleCount : Swift::Equatable, Swift::Sendable {
+  public var pcPeopleCount: Swift::Int32
+  public var mobilePeopleCount: Swift::Int32
+  public var totalCount: Swift::Int32 {
+    get
+  }
+  public init(pcPeopleCount: Swift::Int32 = 0, mobilePeopleCount: Swift::Int32 = 0)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::PCChatAllPeopleCount
+  public static func == (a: YehuGoKit::PCChatAllPeopleCount, b: YehuGoKit::PCChatAllPeopleCount) -> Swift::Bool
 }
 public protocol ProtobufEncodable : Swift::Sendable {
   func encodeProtobuf() -> Foundation::Data
@@ -7108,6 +8195,37 @@ public struct SendPrivateChatResponse : Swift::Equatable, Swift::Sendable {
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::SendPrivateChatResponse
   public static func == (a: YehuGoKit::SendPrivateChatResponse, b: YehuGoKit::SendPrivateChatResponse) -> Swift::Bool
 }
+public struct ChatRoomCloseNotify : Swift::Equatable, Swift::Sendable {
+  public var roomKey: YehuGoKit::GameRoomKey?
+  public var localSeq: Swift::Int32
+  public init(roomKey: YehuGoKit::GameRoomKey? = nil, localSeq: Swift::Int32 = 0)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::ChatRoomCloseNotify
+  public static func == (a: YehuGoKit::ChatRoomCloseNotify, b: YehuGoKit::ChatRoomCloseNotify) -> Swift::Bool
+}
+public struct ChatGMPunishNotify : Swift::Equatable, Swift::Sendable {
+  public var gmUID: Swift::Int64
+  public var punishType: Swift::Int32
+  public var punishUID: Swift::Int64
+  public var punishName: Swift::String
+  public var punishTimeSeconds: Swift::Int32
+  public var content: Swift::String
+  public var broadcastType: Swift::Int32
+  public init(gmUID: Swift::Int64 = 0, punishType: Swift::Int32 = 0, punishUID: Swift::Int64 = 0, punishName: Swift::String = "", punishTimeSeconds: Swift::Int32 = 0, content: Swift::String = "", broadcastType: Swift::Int32 = 0)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::ChatGMPunishNotify
+  public static func == (a: YehuGoKit::ChatGMPunishNotify, b: YehuGoKit::ChatGMPunishNotify) -> Swift::Bool
+}
+public struct ChatRoomAnnouncementNotify : Swift::Equatable, Swift::Sendable {
+  public var roomKey: YehuGoKit::GameRoomKey?
+  public var type: Swift::Int32
+  public var baseColor: Swift::String
+  public var gmPunish: YehuGoKit::ChatGMPunishNotify?
+  public var displayText: Swift::String {
+    get
+  }
+  public init(roomKey: YehuGoKit::GameRoomKey? = nil, type: Swift::Int32 = 0, baseColor: Swift::String = "", gmPunish: YehuGoKit::ChatGMPunishNotify? = nil)
+  public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::ChatRoomAnnouncementNotify
+  public static func == (a: YehuGoKit::ChatRoomAnnouncementNotify, b: YehuGoKit::ChatRoomAnnouncementNotify) -> Swift::Bool
+}
 public struct FetchUserInfoPanelRequest : Swift::Equatable, Swift::Sendable, YehuGoKit::FGWRPCRequest {
   public typealias Response = YehuGoKit::UserInfoPanelResponse
   public var targetUID: Swift::Int64
@@ -7677,7 +8795,7 @@ public struct SupportFetchBetInfoRequest : Swift::Equatable, Swift::Sendable, Ye
   public var messageID: Swift::Int32 {
     get
   }
-  public init(betGameKey: YehuGoKit::BetGameKey, stage: Swift::Int32 = 1, betUserListIndex: Swift::Int32 = 0, betUserListCount: Swift::Int32 = 20)
+  public init(betGameKey: YehuGoKit::BetGameKey, stage: Swift::Int32 = 0, betUserListIndex: Swift::Int32 = 0, betUserListCount: Swift::Int32 = 20)
   public func encodeBody() -> Foundation::Data
   public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::SupportBetInfoResponse
   public static func == (a: YehuGoKit::SupportFetchBetInfoRequest, b: YehuGoKit::SupportFetchBetInfoRequest) -> Swift::Bool
@@ -7695,7 +8813,7 @@ public struct SupportPlaceBetRequest : Swift::Equatable, Swift::Sendable, YehuGo
   public var messageID: Swift::Int32 {
     get
   }
-  public init(betGameKey: YehuGoKit::BetGameKey, stage: Swift::Int32 = 1, betUID: Swift::Int64, money: Swift::Int64, item: YehuGoKit::SupportBetItem? = nil)
+  public init(betGameKey: YehuGoKit::BetGameKey, stage: Swift::Int32 = 0, betUID: Swift::Int64, money: Swift::Int64, item: YehuGoKit::SupportBetItem? = nil)
   public func encodeBody() -> Foundation::Data
   public static func decodeResponse(_ data: Foundation::Data) throws -> YehuGoKit::SupportBetResponse
   public static func == (a: YehuGoKit::SupportPlaceBetRequest, b: YehuGoKit::SupportPlaceBetRequest) -> Swift::Bool
@@ -8601,23 +9719,6 @@ public struct RoomChampionScoreNotify : Swift::Equatable, Swift::Sendable {
   public static func decodeProtobuf(_ data: Foundation::Data) throws -> YehuGoKit::RoomChampionScoreNotify
   public static func == (a: YehuGoKit::RoomChampionScoreNotify, b: YehuGoKit::RoomChampionScoreNotify) -> Swift::Bool
 }
-final public class YehuAIAnalysisService : Swift::Sendable {
-  final public let httpClient: YehuGoKit::YehuGoClient
-  final public let sessionClient: YehuGoKit::FGWSessionClient
-  public init(httpClient: YehuGoKit::YehuGoClient, sessionClient: YehuGoKit::FGWSessionClient)
-  final public func requestNewJueyiReplay(uid: Swift::Int64, qipuID: Swift::String, qipuType: Swift::Int32 = 0) async throws -> YehuGoKit::NewJueyiReplayResponse
-  final public func fetchJueyiReportStatus(uid: Swift::Int64, chessID: Swift::String) async throws -> YehuGoKit::JueyiReportStatusResponse
-  final public func startGameAgainstAI(_ request: YehuGoKit::PlayAgainstAIRequest) async throws -> YehuGoKit::PlayAgainstAIResponse
-  final public func fetchAgainstAICount(uid: Swift::Int64) async throws -> YehuGoKit::AgainstAICountResponse
-  final public func fetchAICoachInfo(uid: Swift::Int64, opponentUID: Swift::Int64, roomKey: YehuGoKit::GameRoomKey) async throws -> YehuGoKit::AICoachInfoResponse
-  final public func requestPositionalJudgement(_ payload: YehuGoKit::PositionalJudgementRequest) async throws -> YehuGoKit::PositionalJudgementResponse
-  final public func requestCGIPositionalJudgement(_ request: YehuGoKit::CGIPositionalJudgementRequest, isBroadcast: Swift::Bool = false) async throws -> YehuGoKit::CGIPositionalJudgementResponse
-  final public func requestCGIPositionalJudgement(uid: Swift::Int64 = 0, token: Swift::String = "", chessID: Swift::String = "", boardSize: Swift::Int = 19, komi: Swift::Int = 375, blackCapture: Swift::Int = 0, whiteCapture: Swift::Int = 0, statusString: Swift::String, isBroadcast: Swift::Bool = false) async throws -> YehuGoKit::CGIPositionalJudgementResponse
-  final public func fetchJueyiHistory(uid: Swift::Int64, token: Swift::String, isReport: Swift::Bool = false, lastIndex: Swift::Int = 0, count: Swift::Int = 20) async throws -> [YehuGoKit::JueyiHistoryItem]
-  final public func fetchJueyiReportResult(chessID: Swift::String, uid: Swift::Int64, token: Swift::String) async throws -> YehuGoKit::HttpJueyiReportResultResponse
-  final public func recognizeBoardImage(imageData: Foundation::Data, filename: Swift::String = "board.jpg", uid: Swift::Int64 = 0, token: Swift::String = "") async throws -> YehuGoKit::AutoRecognitionGoResponse
-  @objc deinit
-}
 final public class YehuAccountService : Swift::Sendable {
   final public let sessionClient: YehuGoKit::FGWSessionClient
   public init(sessionClient: YehuGoKit::FGWSessionClient)
@@ -8651,6 +9752,23 @@ final public class YehuAccountService : Swift::Sendable {
   final public func checkVoteRebate() async throws -> YehuGoKit::CheckVoteRebateResponse
   final public func fetchSystemNoticeCategories(uid: Swift::Int64, language: Swift::Int32 = 0) async throws -> YehuGoKit::SystemNoticeTotalListResponse
   final public func fetchSystemNoticeList(uid: Swift::Int64, category: YehuGoKit::SystemNoticeCategory, lastNoticeID: Swift::Int64 = 0, limit: Swift::Int32 = 20, language: Swift::Int32 = 0) async throws -> YehuGoKit::SystemNoticeListResponse
+  @objc deinit
+}
+final public class YehuAIAnalysisService : Swift::Sendable {
+  final public let httpClient: YehuGoKit::YehuGoClient
+  final public let sessionClient: YehuGoKit::FGWSessionClient
+  public init(httpClient: YehuGoKit::YehuGoClient, sessionClient: YehuGoKit::FGWSessionClient)
+  final public func requestNewJueyiReplay(uid: Swift::Int64, qipuID: Swift::String, qipuType: Swift::Int32 = 0) async throws -> YehuGoKit::NewJueyiReplayResponse
+  final public func fetchJueyiReportStatus(uid: Swift::Int64, chessID: Swift::String) async throws -> YehuGoKit::JueyiReportStatusResponse
+  final public func startGameAgainstAI(_ request: YehuGoKit::PlayAgainstAIRequest) async throws -> YehuGoKit::PlayAgainstAIResponse
+  final public func fetchAgainstAICount(uid: Swift::Int64) async throws -> YehuGoKit::AgainstAICountResponse
+  final public func fetchAICoachInfo(uid: Swift::Int64, opponentUID: Swift::Int64, roomKey: YehuGoKit::GameRoomKey) async throws -> YehuGoKit::AICoachInfoResponse
+  final public func requestPositionalJudgement(_ payload: YehuGoKit::PositionalJudgementRequest) async throws -> YehuGoKit::PositionalJudgementResponse
+  final public func requestCGIPositionalJudgement(_ request: YehuGoKit::CGIPositionalJudgementRequest, isBroadcast: Swift::Bool = false) async throws -> YehuGoKit::CGIPositionalJudgementResponse
+  final public func requestCGIPositionalJudgement(uid: Swift::Int64 = 0, token: Swift::String = "", chessID: Swift::String = "", boardSize: Swift::Int = 19, komi: Swift::Int = 375, blackCapture: Swift::Int = 0, whiteCapture: Swift::Int = 0, statusString: Swift::String, isBroadcast: Swift::Bool = false) async throws -> YehuGoKit::CGIPositionalJudgementResponse
+  final public func fetchJueyiHistory(uid: Swift::Int64, token: Swift::String, isReport: Swift::Bool = false, lastIndex: Swift::Int = 0, count: Swift::Int = 20) async throws -> [YehuGoKit::JueyiHistoryItem]
+  final public func fetchJueyiReportResult(chessID: Swift::String, uid: Swift::Int64, token: Swift::String) async throws -> YehuGoKit::HttpJueyiReportResultResponse
+  final public func recognizeBoardImage(imageData: Foundation::Data, filename: Swift::String = "board.jpg", uid: Swift::Int64 = 0, token: Swift::String = "") async throws -> YehuGoKit::AutoRecognitionGoResponse
   @objc deinit
 }
 public enum YehuLoginOutcome : Swift::Sendable {
@@ -8776,6 +9894,8 @@ public struct LiveGameSnapshot : Swift::Equatable, Swift::Sendable {
   public var phase: YehuGoKit::LiveGamePhase
   public var isSpectatingSession: Swift::Bool
   public var roomKey: YehuGoKit::GameRoomKey?
+  public var gameNo: Swift::Int64
+  public var supportConfig: YehuGoKit::GameSupportConfig?
   public var boardSize: Swift::Int
   public var grid: [[YehuGoKit::GoStoneColor?]]
   public var moves: [YehuGoKit::GoMove]
@@ -8830,7 +9950,7 @@ public actor YehuLiveGameSession {
   public func startListening(enableClockTicker: Swift::Bool = true)
   public func stop()
   public func reset()
-  public func attachLiveRoom(roomKey: YehuGoKit::GameRoomKey, users: [YehuGoKit::ProtoGameUserInfo] = [], rule: YehuGoKit::ProtoGameRule? = nil)
+  public func attachLiveRoom(roomKey: YehuGoKit::GameRoomKey, users: [YehuGoKit::ProtoGameUserInfo] = [], rule: YehuGoKit::ProtoGameRule? = nil, gameNo: Swift::Int64 = 0, supportConfig: YehuGoKit::GameSupportConfig? = nil)
   @discardableResult
   public func prepareForBroadcastRoom(_ room: YehuGoKit::LiveRoomBrief) -> Foundation::UUID
   @discardableResult
@@ -8961,9 +10081,11 @@ final public class YehuSocialService : Swift::Sendable {
 final public class YehuSpectatorInteractionService : Swift::Sendable {
   final public let sessionClient: YehuGoKit::FGWSessionClient
   final public let clientType: Swift::Int32
-  public init(sessionClient: YehuGoKit::FGWSessionClient, clientType: Swift::Int32 = 2)
-  final public func fetchSupportBetInfo(roomKey: YehuGoKit::GameRoomKey, gameNo: Swift::Int64 = 0, stage: Swift::Int32 = 1, startIndex: Swift::Int32 = 0, count: Swift::Int32 = 20) async throws -> YehuGoKit::SupportBetInfoResponse
-  final public func placeSupportBet(roomKey: YehuGoKit::GameRoomKey, gameNo: Swift::Int64 = 0, stage: Swift::Int32 = 1, targetUID: Swift::Int64, money: Swift::Int64, item: YehuGoKit::SupportBetItem? = nil) async throws -> YehuGoKit::SupportBetResponse
+  final public let httpClient: YehuGoKit::YehuGoClient?
+  final public let legacyTransit: YehuGoKit::LegacyTransitClient
+  public init(sessionClient: YehuGoKit::FGWSessionClient, clientType: Swift::Int32 = 2, httpClient: YehuGoKit::YehuGoClient? = nil, legacyTransit: YehuGoKit::LegacyTransitClient? = nil)
+  final public func fetchSupportBetInfo(roomKey: YehuGoKit::GameRoomKey, gameNo: Swift::Int64 = 0, stage: Swift::Int32 = 0, startIndex: Swift::Int32 = 0, count: Swift::Int32 = 20, blackUID: Swift::Int64 = 0, whiteUID: Swift::Int64 = 0, localNickname: Swift::String = "", isStageEnded: Swift::Bool = false, uidOverride: Swift::Int64 = 0, sessionTokenOverride: Swift::String = "") async throws -> YehuGoKit::SupportBetInfoResponse
+  final public func placeSupportBet(roomKey: YehuGoKit::GameRoomKey, gameNo: Swift::Int64 = 0, stage: Swift::Int32 = 0, targetUID: Swift::Int64, money: Swift::Int64, item: YehuGoKit::SupportBetItem? = nil, bettorName: Swift::String = "", legacyClientType: Swift::Int32? = nil, uidOverride: Swift::Int64 = 0, sessionTokenOverride: Swift::String = "") async throws -> YehuGoKit::SupportBetResponse
   final public func fetchSupportGlobalConfig() async throws -> YehuGoKit::SupportGlobalCfgResponse
   final public func fetchUnderwaySupports(startIndex: Swift::Int32 = 0, count: Swift::Int32 = 20) async throws -> YehuGoKit::FetchUserUnderwaySupportResponse
   final public func fetchVoteInfo(voteRoundKey: YehuGoKit::VoteRoundKey) async throws -> YehuGoKit::VoteInfoResponse
@@ -8994,6 +10116,7 @@ final public class YehuGoSDK : Swift::Sendable {
   final public let httpClient: YehuGoKit::YehuGoClient
   final public let sessionClient: YehuGoKit::FGWSessionClient
   final public let pcChat: YehuGoKit::PCChatClient
+  final public let legacyTransit: YehuGoKit::LegacyTransitClient
   final public let auth: YehuGoKit::YehuAuthService
   final public let homePage: YehuGoKit::YehuHomePageService
   final public let broadcast: YehuGoKit::YehuBroadcastService
@@ -9004,7 +10127,7 @@ final public class YehuGoSDK : Swift::Sendable {
   final public let exercises: YehuGoKit::YehuExerciseService
   final public let social: YehuGoKit::YehuSocialService
   final public let account: YehuGoKit::YehuAccountService
-  public init(configuration: YehuGoKit::YehuGoConfiguration = .default, httpClient: YehuGoKit::YehuGoClient? = nil, sessionClient: YehuGoKit::FGWSessionClient? = nil, pcChatClient: YehuGoKit::PCChatClient? = nil)
+  public init(configuration: YehuGoKit::YehuGoConfiguration = .default, httpClient: YehuGoKit::YehuGoClient? = nil, sessionClient: YehuGoKit::FGWSessionClient? = nil, pcChatClient: YehuGoKit::PCChatClient? = nil, legacyTransitClient: YehuGoKit::LegacyTransitClient? = nil)
   final public func makeLiveGameSession(localUID: Swift::Int64) -> YehuGoKit::YehuLiveGameSession
   @objc deinit
 }
@@ -9126,10 +10249,41 @@ public struct URLSessionHTTPTransport : YehuGoKit::HTTPTransport, Swift::Sendabl
   public init(session: Foundation::URLSession = .shared)
   public func data(for request: Foundation::URLRequest) async throws -> (Foundation::Data, Foundation::URLResponse)
 }
+public actor LegacyTransitClient {
+  public init(transportFactory: @escaping YehuGoKit::FGWTransportFactory = {
+            NWFGWTransport(queueLabel: "com.yehugokit.transit.transport")
+        }, heartbeatIntervalSeconds: Swift::Double = 25.0)
+  @objc deinit
+  public var isLoggedIn: Swift::Bool {
+    get
+  }
+  public var currentNode: YehuGoKit::DynamicServerNode? {
+    get
+  }
+  public var currentUID: Swift::Int64? {
+    get
+  }
+  public func cacheDiscoveredNodes(_ nodes: [YehuGoKit::DynamicServerNode])
+  public var hasCachedNodes: Swift::Bool {
+    get
+  }
+  @discardableResult
+  public func connectAndLogin(nodes: [YehuGoKit::DynamicServerNode] = [], uid: Swift::Int64, sessionToken: Swift::String, transitServerID: Swift::Int32 = 1, connectTimeoutSeconds: Swift::Double = 6.0, loginTimeoutSeconds: Swift::Double = 6.0) async throws -> YehuGoKit::LegacyMobileLoginBeforeBetResponse
+  public func fetchBetSummary2(roomNo: Swift::Int32, stage: Swift::Int32, timeoutSeconds: Swift::Double = 6.0) async throws -> YehuGoKit::LegacyBetSummary2Response
+  public func fetchBetStageDetail(roomNo: Swift::Int32, stage: Swift::Int32, startPos: Swift::Int32 = 0, count: Swift::Int32 = 100, timeoutSeconds: Swift::Double = 6.0) async throws -> YehuGoKit::LegacyRoomBetStageDetailResponse
+  public func placeMobileBet(roomNo: Swift::Int32, gameNo: Swift::Int64, stage: Swift::Int32, targetUID: Swift::Int64, amount: Swift::Int32, bettorName: Swift::String, clientType: Swift::Int32 = PCChatClientType.iosGuest.rawValue, item: YehuGoKit::SupportBetItem? = nil, timeoutSeconds: Swift::Double = 8.0) async throws -> YehuGoKit::LegacyMobileBetResponse
+  public func disconnect() async
+  @_semantics("defaultActor") nonisolated final public var unownedExecutor: _Concurrency::UnownedSerialExecutor {
+    get
+  }
+}
 public enum PCChatClientEvent : Swift::Sendable {
   case connected(host: Swift::String, port: Swift::UInt16)
   case loggedIn(YehuGoKit::PCChatLoginResponse)
   case message(YehuGoKit::PCChatBroadcastMessage)
+  case branchMessage(YehuGoKit::PCChatBranchMessage)
+  case gmPunish(YehuGoKit::PCChatGMPunishResponse)
+  case allPeopleCount(YehuGoKit::PCChatAllPeopleCount)
   case sendResult(YehuGoKit::PCChatSendMessageResponse)
   case disconnected(Swift::String)
 }
@@ -9190,6 +10344,15 @@ extension YehuGoKit::YehuServerType : Swift::RawRepresentable {}
 extension YehuGoKit::YehuLogLevel : Swift::Equatable {}
 extension YehuGoKit::YehuLogLevel : Swift::Hashable {}
 extension YehuGoKit::YehuLogLevel : Swift::RawRepresentable {}
+extension YehuGoKit::CandidateInsightTag : Swift::Hashable {}
+extension YehuGoKit::CandidateInsightTag : Swift::RawRepresentable {}
+extension YehuGoKit::CandidateLossTier : Swift::Hashable {}
+extension YehuGoKit::CandidateLossTier : Swift::RawRepresentable {}
+extension YehuGoKit::PVSupportLevel : Swift::Hashable {}
+extension YehuGoKit::PVSupportLevel : Swift::RawRepresentable {}
+extension YehuGoKit::FSRSRating : Swift::Equatable {}
+extension YehuGoKit::FSRSRating : Swift::Hashable {}
+extension YehuGoKit::FSRSRating : Swift::RawRepresentable {}
 extension YehuGoKit::GoStoneColor : Swift::RawRepresentable {}
 extension YehuGoKit::GoMoveError : Swift::Hashable {}
 extension YehuGoKit::KataGoComputeBackendMode : Swift::Hashable {}
@@ -9202,19 +10365,25 @@ extension YehuGoKit::KataGoFullScanStrideMode : Swift::Hashable {}
 extension YehuGoKit::KataGoFullScanStrideMode : Swift::RawRepresentable {}
 extension YehuGoKit::KataGoHumanSLProfilePreset : Swift::Hashable {}
 extension YehuGoKit::KataGoHumanSLProfilePreset : Swift::RawRepresentable {}
+extension YehuGoKit::KataGoAnalysisPriorityLane : Swift::Hashable {}
+extension YehuGoKit::KataGoAnalysisPriorityLane : Swift::RawRepresentable {}
+extension YehuGoKit::KataGoTwoStageScanStage : Swift::Hashable {}
+extension YehuGoKit::KataGoTwoStageScanStage : Swift::RawRepresentable {}
+extension YehuGoKit::KataGoOpponentMode : Swift::Equatable {}
+extension YehuGoKit::KataGoOpponentMode : Swift::Hashable {}
+extension YehuGoKit::KataGoOpponentMode : Swift::RawRepresentable {}
 extension YehuGoKit::MoveQualityGrade : Swift::RawRepresentable {}
+extension YehuGoKit::SGFAnalysisCodec.YehuGoKit::EmbeddedSourceFormat : Swift::Hashable {}
+extension YehuGoKit::SGFAnalysisCodec.YehuGoKit::EmbeddedSourceFormat : Swift::RawRepresentable {}
+extension YehuGoKit::TsumegoKoThreatBias : Swift::Equatable {}
+extension YehuGoKit::TsumegoKoThreatBias : Swift::Hashable {}
+extension YehuGoKit::TsumegoKoThreatBias : Swift::RawRepresentable {}
+extension YehuGoKit::KataGoComputeMode : Swift::Equatable {}
+extension YehuGoKit::KataGoComputeMode : Swift::Hashable {}
+extension YehuGoKit::KataGoComputeMode : Swift::RawRepresentable {}
 extension YehuGoKit::ChessBookCategory : Swift::Equatable {}
 extension YehuGoKit::ChessBookCategory : Swift::Hashable {}
 extension YehuGoKit::ChessBookCategory : Swift::RawRepresentable {}
-extension YehuGoKit::PosJudgeMessageID : Swift::Equatable {}
-extension YehuGoKit::PosJudgeMessageID : Swift::Hashable {}
-extension YehuGoKit::PosJudgeMessageID : Swift::RawRepresentable {}
-extension YehuGoKit::AISvrMessageID : Swift::Equatable {}
-extension YehuGoKit::AISvrMessageID : Swift::Hashable {}
-extension YehuGoKit::AISvrMessageID : Swift::RawRepresentable {}
-extension YehuGoKit::AICoachMessageID : Swift::Equatable {}
-extension YehuGoKit::AICoachMessageID : Swift::Hashable {}
-extension YehuGoKit::AICoachMessageID : Swift::RawRepresentable {}
 extension YehuGoKit::TaskMessageID : Swift::Equatable {}
 extension YehuGoKit::TaskMessageID : Swift::Hashable {}
 extension YehuGoKit::TaskMessageID : Swift::RawRepresentable {}
@@ -9234,6 +10403,15 @@ extension YehuGoKit::AppOnlineTreeType : Swift::Hashable {}
 extension YehuGoKit::AppOnlineTreeType : Swift::RawRepresentable {}
 extension YehuGoKit::AppOnlineTreeStage : Swift::Hashable {}
 extension YehuGoKit::AppOnlineTreeStage : Swift::RawRepresentable {}
+extension YehuGoKit::PosJudgeMessageID : Swift::Equatable {}
+extension YehuGoKit::PosJudgeMessageID : Swift::Hashable {}
+extension YehuGoKit::PosJudgeMessageID : Swift::RawRepresentable {}
+extension YehuGoKit::AISvrMessageID : Swift::Equatable {}
+extension YehuGoKit::AISvrMessageID : Swift::Hashable {}
+extension YehuGoKit::AISvrMessageID : Swift::RawRepresentable {}
+extension YehuGoKit::AICoachMessageID : Swift::Equatable {}
+extension YehuGoKit::AICoachMessageID : Swift::Hashable {}
+extension YehuGoKit::AICoachMessageID : Swift::RawRepresentable {}
 extension YehuGoKit::OBMemberMessageID : Swift::Equatable {}
 extension YehuGoKit::OBMemberMessageID : Swift::Hashable {}
 extension YehuGoKit::OBMemberMessageID : Swift::RawRepresentable {}
@@ -9287,6 +10465,12 @@ extension YehuGoKit::HomePageBannerType : Swift::Hashable {}
 extension YehuGoKit::HomePageBannerType : Swift::RawRepresentable {}
 extension YehuGoKit::SelectionPageBottomType : Swift::Hashable {}
 extension YehuGoKit::SelectionPageBottomType : Swift::RawRepresentable {}
+extension YehuGoKit::LegacyTransitOuterMessageID : Swift::Equatable {}
+extension YehuGoKit::LegacyTransitOuterMessageID : Swift::Hashable {}
+extension YehuGoKit::LegacyTransitOuterMessageID : Swift::RawRepresentable {}
+extension YehuGoKit::LegacyTransitInnerMessageID : Swift::Equatable {}
+extension YehuGoKit::LegacyTransitInnerMessageID : Swift::Hashable {}
+extension YehuGoKit::LegacyTransitInnerMessageID : Swift::RawRepresentable {}
 extension YehuGoKit::UserListMgrMessageID : Swift::Equatable {}
 extension YehuGoKit::UserListMgrMessageID : Swift::Hashable {}
 extension YehuGoKit::UserListMgrMessageID : Swift::RawRepresentable {}
