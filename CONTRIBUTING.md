@@ -1,6 +1,6 @@
 # 贡献指南 (Contributing)
 
-感谢你对 **OpenFoxGo** 的关注与贡献！在提交 Issue 或 Pull Request 前，请先阅读以下约定与 [开发与架构指南](docs/DEVELOPMENT.md)。
+感谢你对 **OpenFoxGo** 的关注与贡献！在提交 Issue 或 Pull Request 前，请先阅读以下约定、[开发与架构指南](docs/DEVELOPMENT.md) 以及 [YehuGoKit 框架使用指南](docs/YEHUGOKIT_SDK.md)。
 
 ## 开发流程
 
