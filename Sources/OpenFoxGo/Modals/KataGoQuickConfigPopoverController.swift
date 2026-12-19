@@ -16,8 +16,9 @@ final class KataGoQuickConfigPopoverController: NSViewController {
 
     // Header
     private let statusPill = PillBadge(text: "检测中", color: StudioTheme.secondaryText)
+    private let recoverEngineBtn = UIFactory.button(title: "恢复引擎", symbol: "arrow.clockwise.circle", controlSize: .small, tint: StudioTheme.amber)
     private let stopEngineBtn = UIFactory.button(title: "停止释放内存", symbol: "stop.circle", controlSize: .small, tint: StudioTheme.vermilion)
-    private let openAdvancedBtn = UIFactory.button(title: "完整高级配置…", symbol: "slider.horizontal.3", controlSize: .small, tint: StudioTheme.indigo)
+    private let openAdvancedBtn = UIFactory.button(title: "引擎与模型管理…", symbol: "slider.horizontal.3", controlSize: .small, tint: StudioTheme.indigo)
 
     // Switches
     private let localAutoCheck = NSButton(checkboxWithTitle: "本地 KataGo 逐手自动跟算", target: nil, action: nil)
@@ -118,6 +119,9 @@ final class KataGoQuickConfigPopoverController: NSViewController {
     }
 
     private func setupUI() {
+        recoverEngineBtn.target = self
+        recoverEngineBtn.action = #selector(handleRecoverEngine)
+        recoverEngineBtn.toolTip = "一键重启并重新预热本地 KataGo 分析引擎（卡死或异常时快速恢复）"
         stopEngineBtn.target = self
         stopEngineBtn.action = #selector(handleStopEngine)
         openAdvancedBtn.target = self
@@ -127,6 +131,7 @@ final class KataGoQuickConfigPopoverController: NSViewController {
             UIFactory.label("本地 KataGo 引擎速调", size: 13, weight: .bold),
             statusPill,
             UIFactory.spacer(),
+            recoverEngineBtn,
             stopEngineBtn,
             openAdvancedBtn,
         ])
@@ -345,7 +350,7 @@ final class KataGoQuickConfigPopoverController: NSViewController {
         view.addAutoLayoutSubview(stack)
         stack.pinEdges(to: view, insets: .init(top: 12, left: 14, bottom: 12, right: 14))
         NSLayoutConstraint.activate([
-            view.widthAnchor.constraint(equalToConstant: 448),
+            view.widthAnchor.constraint(equalToConstant: 492),
         ])
     }
 
@@ -417,7 +422,7 @@ final class KataGoQuickConfigPopoverController: NSViewController {
         humanProfilePopup.isEnabled = cfg.isHumanModelAvailable
         humanProfilePopup.toolTip = cfg.isHumanModelAvailable
             ? "已检测到 Human SL 权重，可选择人类段位棋风"
-            : "需在「完整高级配置」中指定 b18c384nbt-humanv0.bin.gz 拟人权重后启用"
+            : "需在「完整引擎配置」或「模型管理」中指定 b18c384nbt-humanv0.bin.gz 拟人权重后启用"
     }
 
     private func rebuildModelPopup(selectedPath: String) {
@@ -453,7 +458,12 @@ final class KataGoQuickConfigPopoverController: NSViewController {
             }
         }
         modelPopup.menu?.addItem(.separator())
-        modelPopup.addItem(withTitle: "浏览选择其他 .bin.gz 权重…")
+        let manageItem = NSMenuItem(title: "管理模型（导入 / 下载至 Application Support）…", action: nil, keyEquivalent: "")
+        manageItem.tag = -101
+        modelPopup.menu?.addItem(manageItem)
+        let browseItem = NSMenuItem(title: "浏览选择其他 .bin.gz 权重…", action: nil, keyEquivalent: "")
+        browseItem.tag = -102
+        modelPopup.menu?.addItem(browseItem)
     }
 
     private func refreshRuntimeStatus() {
@@ -465,13 +475,24 @@ final class KataGoQuickConfigPopoverController: NSViewController {
             let color: NSColor
             if !st.isConfigured {
                 color = StudioTheme.vermilion
-            } else if st.anyProcessRunning {
-                color = StudioTheme.jade
             } else {
-                color = StudioTheme.indigo
+                switch st.lifecycleState {
+                case .starting, .tuning, .warming, .reconnecting:
+                    color = StudioTheme.amber
+                case .failed:
+                    color = StudioTheme.vermilion
+                case .ready:
+                    color = StudioTheme.jade
+                case .stopped:
+                    color = st.anyProcessRunning ? StudioTheme.jade : StudioTheme.indigo
+                @unknown default:
+                    color = st.anyProcessRunning ? StudioTheme.jade : StudioTheme.indigo
+                }
             }
             self.statusPill.configure(text: st.summaryBadgeText, color: color)
             self.stopEngineBtn.isEnabled = st.anyProcessRunning
+            self.recoverEngineBtn.isEnabled = st.isConfigured && !self.store.settings.isRecoveringKataGoEngine
+            self.recoverEngineBtn.title = self.store.settings.isRecoveringKataGoEngine ? "恢复中…" : "恢复引擎"
         }
     }
 
@@ -585,18 +606,20 @@ final class KataGoQuickConfigPopoverController: NSViewController {
     }
 
     @objc private func handleModelChanged() {
-        let idx = modelPopup.indexOfSelectedItem
-        if idx >= 0 && idx < discoveredMainModels.count {
-            var cfg = store.context.localKataGoConfig
-            cfg.modelPath = discoveredMainModels[idx].path
-            Task { [weak self] in
-                await self?.store.settings.updateLocalKataGoConfig(cfg)
-            }
-        } else {
+        let selectedTag = modelPopup.selectedItem?.tag ?? 0
+        if selectedTag == -101 {
+            enclosingPopover?.performClose(nil)
+            store.settings.openKataGoModelManager()
+            return
+        }
+        if selectedTag == -102 {
             let panel = NSOpenPanel()
             panel.title = "选择 KataGo 神经网络权重 (.bin.gz / .txt.gz)"
             panel.allowsMultipleSelection = false
-            panel.directoryURL = URL(fileURLWithPath: "/opt/homebrew/share/katago")
+            let managedDir = store.settings.modelsDirectoryURL
+            panel.directoryURL = FileManager.default.fileExists(atPath: managedDir.path)
+                ? managedDir
+                : URL(fileURLWithPath: "/opt/homebrew/share/katago")
             if panel.runModal() == .OK, let url = panel.url {
                 var cfg = store.context.localKataGoConfig
                 cfg.modelPath = url.path
@@ -605,6 +628,16 @@ final class KataGoQuickConfigPopoverController: NSViewController {
                 }
             } else {
                 reloadFromStore()
+            }
+            return
+        }
+
+        let idx = modelPopup.indexOfSelectedItem
+        if idx >= 0 && idx < discoveredMainModels.count {
+            var cfg = store.context.localKataGoConfig
+            cfg.modelPath = discoveredMainModels[idx].path
+            Task { [weak self] in
+                await self?.store.settings.updateLocalKataGoConfig(cfg)
             }
         }
     }
@@ -629,6 +662,13 @@ final class KataGoQuickConfigPopoverController: NSViewController {
         let updated = collectModifiedConfig(markCustomPresetIfVisitsChanged: true)
         Task { [weak self] in
             await self?.store.settings.updateLocalKataGoConfig(updated)
+        }
+    }
+
+    @objc private func handleRecoverEngine() {
+        Task { [weak self] in
+            await self?.store.settings.recoverLocalKataGoEngine()
+            self?.refreshRuntimeStatus()
         }
     }
 

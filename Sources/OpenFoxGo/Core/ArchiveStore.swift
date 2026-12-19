@@ -4,6 +4,9 @@ import YehuGoKit
 @MainActor
 final class ArchiveStore {
     let context: AppContext
+    var isAutoAnalyzeEnabled: Bool {
+        context.isAutoAnalyzeEnabled(for: .archive)
+    }
     var isPonderingArchive: Bool = false
     var archiveAnalysisRegion: AnalysisRegionRect?
     var isSelectingArchiveRegion: Bool = false
@@ -23,12 +26,30 @@ final class ArchiveStore {
     var archiveJudgment: PositionalJudgementResponse?
     var archiveLocalAnalysis: LocalKataGoAnalysisResult?
     var archiveMoveAnalyses: [String: MoveStepAnalysis] = [:]
+    /// Moves currently excluded via "Find Alternatives" (`avoidMoves`) on the displayed position.
+    var archiveExcludedAlternativeMoves: [GoBoardPoint] = []
+    /// Active non-destructive Tsumego frame overlay (does not mutate `activeSGF` or `replayBoard`).
+    var activeTsumegoFrame: TsumegoFrameResult?
+    var tsumegoKoBias: TsumegoKoThreatBias = .neutral
+    /// Callback invoked when a full-game local KataGo scan completes (used to auto-populate local FSRS mistake cards).
+    var onFullGameScanCompleted: ((_ sgf: SGFGame, _ gameKey: String, _ title: String, _ position: GoAnalysisPosition, _ analyses: [Int: MoveStepAnalysis]) -> Void)?
+    /// Callback invoked before an external SGF/ChessBook import replaces the active board so `RoomManagerStore` snapshots the prior tab.
+    var onReviewBoardWillReplace: (() -> Void)?
+    /// Callback invoked when a user-facing file/game import completes so `RoomManagerStore` opens or focuses a Review Room tab.
+    var onReviewGameOpened: ((_ preferredTitle: String, _ forceNewTab: Bool) -> Void)?
+    /// Tracks whether the open SGF was imported with embedded OFGA or KaTrain KT analysis data.
+    var importedAnalysisSourceFormat: SGFAnalysisCodec.EmbeddedSourceFormat?
     var archiveRemotePoints: [JueyiWinRatePoint] = []
     var isAnalyzingPosition: Bool = false
     var isEvaluatingArchiveRemote: Bool = false
     var isEvaluatingArchiveLocal: Bool = false
     var isScanningFullGameLocalKataGo: Bool = false
     var localKataGoScanProgress: (done: Int, total: Int) = (0, 0)
+    var localKataGoScanStage: KataGoTwoStageScanStage = .coarseSweep
+    var isEstimatingHumanSLRank: Bool = false
+    var humanSLRankProgress: HumanSLRankEstimationProgress?
+    var currentHumanSLRankEstimate: HumanSLGameRankEstimate?
+    var humanSLRankTrend: HumanSLRankTrendSummary?
     var jueyiPoints: [JueyiWinRatePoint] = []
     var jueyiReport: HttpJueyiReportResultResponse?
     var jueyiHistoryItems: [JueyiHistoryItem] = []
@@ -46,6 +67,7 @@ final class ArchiveStore {
 
     private var autoPlayTask: Task<Void, Never>?
     private var localScanTask: Task<Void, Never>?
+    private var humanSLRankTask: Task<Void, Never>?
     private var archiveStepAnalysisTask: Task<Void, Never>?
     private var archivePonderTask: Task<Void, Never>?
     private var archiveAnalysisGeneration: Int = 0
@@ -55,11 +77,13 @@ final class ArchiveStore {
         self.context = context
         let loaded = context.savedCredentials
         self.autoPlayIntervalSeconds = max(0.25, min(5.0, loaded.autoPlayIntervalSeconds))
+        refreshHumanSLRankTrend()
     }
 
     deinit {
         autoPlayTask?.cancel()
         localScanTask?.cancel()
+        humanSLRankTask?.cancel()
         archiveStepAnalysisTask?.cancel()
         archivePonderTask?.cancel()
         jueyiPollTask?.cancel()
@@ -96,6 +120,9 @@ final class ArchiveStore {
         jueyiPoints = []
         archiveRemotePoints = []
         jueyiReport = nil
+        currentHumanSLRankEstimate = nil
+        humanSLRankProgress = nil
+        refreshHumanSLRankTrend()
         aiStudyNote = ""
     }
 
@@ -104,9 +131,13 @@ final class ArchiveStore {
         archivePonderTask = nil
         localScanTask?.cancel()
         localScanTask = nil
+        humanSLRankTask?.cancel()
+        humanSLRankTask = nil
         isEvaluatingArchiveLocal = false
         isPonderingArchive = false
         isScanningFullGameLocalKataGo = false
+        isEstimatingHumanSLRank = false
+        humanSLRankProgress = nil
     }
 
     func cancelStepAnalysis() {
@@ -142,13 +173,17 @@ final class ArchiveStore {
             if let key = currentArchiveStepKeyIfAvailable() {
                 archiveMoveAnalyses[key]?.local = nil
             }
-            scheduleArchiveDualStepAnalysis()
+            if isAutoAnalyzeEnabled {
+                scheduleArchiveDualStepAnalysis()
+            }
         } else {
             context.showToast("复盘已恢复全盘分析")
             if let key = currentArchiveStepKeyIfAvailable() {
                 archiveMoveAnalyses[key]?.local = nil
             }
-            scheduleArchiveDualStepAnalysis()
+            if isAutoAnalyzeEnabled {
+                scheduleArchiveDualStepAnalysis()
+            }
         }
         context.notify(.archive)
     }
@@ -289,6 +324,7 @@ final class ArchiveStore {
     }
 
     func openChessBook(_ summary: ChessBookSummary) async {
+        onReviewBoardWillReplace?()
         stopArchiveAutoPlay()
         cancelLocalKataGoFullScan()
         selectedChessBook = summary
@@ -316,6 +352,7 @@ final class ArchiveStore {
             activeRawSGF = detail.sgf
             aiStudyNote = "\(summary.blackNick) (\(summary.blackRankDisplay)) vs \(summary.whiteNick) (\(summary.whiteRankDisplay)) · \(summary.resultSummary)"
             seekArchiveMove(sgf.moves.count)
+            onReviewGameOpened?("\(summary.blackNick) vs \(summary.whiteNick)", false)
         } catch {
             guard generation == sessionGeneration, selectedChessBook?.chessID == summary.chessID else { return }
             aiStudyNote = "加载棋谱失败：\(error.localizedDescription)"
@@ -340,10 +377,39 @@ final class ArchiveStore {
         jueyiPoints = []
         archiveRemotePoints = []
         jueyiReport = nil
+
+        let extracted = SGFAnalysisCodec.extractEmbeddedAnalyses(from: rawSGF, game: sgf)
+        importedAnalysisSourceFormat = extracted.sourceFormat
+        if !extracted.analysesByTurn.isEmpty {
+            var importedPoints: [JueyiWinRatePoint] = []
+            for (turn, res) in extracted.analysesByTurn where turn >= 0 && turn <= sgf.moves.count {
+                let stepKey = "main-\(turn)"
+                let move = turn > 0 ? sgf.moves[turn - 1] : nil
+                archiveMoveAnalyses[stepKey] = MoveStepAnalysis(
+                    turnNumber: turn,
+                    boardSize: sgf.boardSize,
+                    move: move,
+                    local: res
+                )
+                importedPoints.append(JueyiWinRatePoint(
+                    moveNumber: turn,
+                    blackWinRate: res.blackWinRatePercent,
+                    scoreLead: res.blackScoreLead
+                ))
+            }
+            importedPoints.sort { $0.moveNumber < $1.moveNumber }
+            jueyiPoints = importedPoints
+        }
+
         let pb = sgf.blackPlayer.isEmpty ? "黑方" : sgf.blackPlayer
         let pw = sgf.whitePlayer.isEmpty ? "白方" : sgf.whitePlayer
         let re = sgf.result.isEmpty ? "" : " · \(sgf.result)"
-        aiStudyNote = "\(sourceTitle) · \(pb) vs \(pw)\(re)（共 \(sgf.moves.count) 手）"
+        if !extracted.analysesByTurn.isEmpty, let fmt = extracted.sourceFormat {
+            let tag = fmt == .kaTrainKT ? "KaTrain KT" : "OpenFoxGo OFGA"
+            aiStudyNote = "\(sourceTitle) · \(pb) vs \(pw)\(re)（已直接导入 \(extracted.analysesByTurn.count) 手 \(tag) 分析数据）"
+        } else {
+            aiStudyNote = "\(sourceTitle) · \(pb) vs \(pw)\(re)（共 \(sgf.moves.count) 手）"
+        }
         seekArchiveMove(sgf.moves.count)
     }
 
@@ -359,7 +425,9 @@ final class ArchiveStore {
                 context.showToast("无法读取 SGF 文件编码：\(url.lastPathComponent)", isError: true)
                 return
             }
+            onReviewBoardWillReplace?()
             loadCustomSGF(raw, sourceTitle: "本地棋谱 \(url.lastPathComponent)")
+            onReviewGameOpened?("本地棋谱 \(url.lastPathComponent)", false)
             context.onRequestSwitchWorkspace?(.archive)
             context.showToast("已打开本地棋谱：\(url.lastPathComponent)")
         } catch {
@@ -454,8 +522,10 @@ final class ArchiveStore {
             replayLastMove = nil
         }
         archiveJudgment = nil
+        archiveExcludedAlternativeMoves = []
+        activeTsumegoFrame = nil
         archiveLocalAnalysis = archiveMoveAnalyses["main-\(clamped)"]?.local
-        if context.autoAnalyzeEveryMove {
+        if isAutoAnalyzeEnabled {
             scheduleArchiveDualStepAnalysis()
         }
         context.notify(.archive)
@@ -501,7 +571,7 @@ final class ArchiveStore {
             context.sound?.playStonePlace()
         }
         aiStudyNote = "试下分支（自第 \(baseIdx) 手起 · 变化第 \(variationMoves.count) 手）— 点击「回到主线」恢复原谱"
-        if context.autoAnalyzeEveryMove {
+        if isAutoAnalyzeEnabled {
             scheduleArchiveDualStepAnalysis()
         }
         context.notify(.archive)
@@ -536,7 +606,7 @@ final class ArchiveStore {
         }
         archiveLocalAnalysis = nil
         aiStudyNote = "试下分支（自第 \(baseIdx) 手起 · 变化第 \(variationMoves.count) 手）"
-        if context.autoAnalyzeEveryMove {
+        if isAutoAnalyzeEnabled {
             scheduleArchiveDualStepAnalysis()
         }
         context.notify(.archive)
@@ -641,7 +711,7 @@ final class ArchiveStore {
             return
         }
         guard context.localKataGoConfig.isReadyForAnalysis else {
-            context.showToast("未检测到本地 KataGo 引擎，请在诊断台配置可执行文件与权重", isError: true)
+            context.showToast("未检测到本地 KataGo 引擎，请在引擎配置窗口指定可执行文件与权重", isError: true)
             return
         }
         stopArchivePonder()
@@ -659,7 +729,9 @@ final class ArchiveStore {
         isAnalyzingPosition = true
         aiStudyNote = "本地 KataGo 正在深度计算当前盘面 (\(targetVisits) visits · \(position.rules.rawValue) 贴\(String(format: "%.1f", position.komi)))…"
         context.notify(.archive)
+        let interactiveToken = await context.kataGoEngineHub.beginInteractiveWork()
         defer {
+            Task { await self.context.kataGoEngineHub.endInteractiveWork(interactiveToken) }
             isAnalyzingPosition = false
             context.notify(.archive)
         }
@@ -667,8 +739,10 @@ final class ArchiveStore {
             let res = try await context.localKataGoAnalysis.analyzePosition(
                 position, maxVisits: targetVisits, includeOwnershipStdev: includeStdev,
                 reportDuringSearchEvery: reportInterval > 0 ? reportInterval : nil,
-                priority: 10,
+                priority: KataGoAnalysisPriorityLane.interactiveDeep.rawValue,
                 allowMoves: filters,
+                deduplicationKey: "archive-deep-\(cacheKey)-\(targetVisits)",
+                supersedeGroup: "archive.interactive",
                 onUpdate: { [weak self] partial in
                     Task { @MainActor [weak self] in
                         guard let self, self.archiveAnalysisGeneration == generation else { return }
@@ -704,13 +778,146 @@ final class ArchiveStore {
             if context.diskAnalysisCacheEnabled {
                 await LocalKataGoAnalysisCache.shared.store(key: cacheKey, result: res)
             }
-            if context.autoAnalyzeEveryMove && context.localAnalysisEnabled {
+            if isAutoAnalyzeEnabled && context.localAnalysisEnabled {
                 scheduleArchiveDualStepAnalysis()
             }
         } catch is CancellationError {
             // Cancelled cleanly
         } catch {
             context.showToast("本地 KataGo 分析失败：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    /// KaTrain-style "Find Alternatives" (`avoidMoves`): excludes the current top candidate(s) and searches
+    /// for fresh alternative continuations at `untilDepth = 1`, merging them with existing candidates.
+    func findArchiveAlternativeMoves() async {
+        guard let sgf = activeSGF else {
+            context.showToast("请先打开一局棋谱", isError: true)
+            return
+        }
+        guard context.localKataGoConfig.isReadyForAnalysis else {
+            context.showToast("未检测到本地 KataGo 引擎，无法探索替代选点", isError: true)
+            return
+        }
+        stopArchivePonder()
+        let position = archiveLine(sgf).withMoves(archiveActiveMovesForAnalysis())
+        let (currKey, currTurn, currMove) = currentArchiveStepKeyAndMove(sgf: sgf)
+        let currentResult = archiveLocalAnalysis ?? archiveMoveAnalyses[currKey]?.local
+
+        // Exclude top non-pass candidates currently visible so KataGo explores genuinely different moves.
+        let topNonPass = (currentResult?.candidates ?? [])
+            .filter { !$0.isPass }
+            .prefix(3)
+            .map { GoBoardPoint(x: $0.x, y: $0.y) }
+
+        if topNonPass.isEmpty {
+            await runArchiveLocalKataGoAnalysis()
+            return
+        }
+
+        for pt in topNonPass where !archiveExcludedAlternativeMoves.contains(pt) {
+            archiveExcludedAlternativeMoves.append(pt)
+        }
+
+        let nextColor = position.nextPlayer
+        let allowFilters = context.makeRegionFilters(rect: archiveAnalysisRegion, player: nextColor, boardSize: sgf.boardSize)
+        let avoidFilters = [KataGoMoveFilter(player: nextColor, moves: archiveExcludedAlternativeMoves, untilDepth: 1)]
+        let targetVisits = max(80, context.localKataGoConfig.autoStepMaxVisits)
+        let generation = archiveAnalysisGeneration
+        let excludedLabels = archiveExcludedAlternativeMoves.map { $0.displayLabel(boardSize: sgf.boardSize) }.joined(separator: ", ")
+
+        isAnalyzingPosition = true
+        aiStudyNote = "正在探索替代选点（已排除 \(excludedLabels) · \(targetVisits) visits）…"
+        context.notify(.archive)
+        let interactiveToken = await context.kataGoEngineHub.beginInteractiveWork()
+        defer {
+            Task { await self.context.kataGoEngineHub.endInteractiveWork(interactiveToken) }
+            isAnalyzingPosition = false
+            context.notify(.archive)
+        }
+
+        do {
+            let altRes = try await context.localKataGoAnalysis.analyzePosition(
+                position,
+                maxVisits: targetVisits,
+                includeOwnershipStdev: context.showOwnershipStdev,
+                priority: KataGoAnalysisPriorityLane.interactiveDeep.rawValue,
+                allowMoves: allowFilters,
+                avoidMoves: avoidFilters,
+                supersedeGroup: "archive.interactive"
+            )
+            guard !Task.isCancelled, archiveAnalysisGeneration == generation else { return }
+
+            // Merge newly discovered alternatives with prior candidates (preserving existing higher-visit candidates first).
+            var mergedCandidates: [AICandidateMove] = currentResult?.candidates ?? []
+            for cand in altRes.candidates {
+                let alreadyPresent = mergedCandidates.contains { existing in
+                    existing.isPass == cand.isPass && existing.x == cand.x && existing.y == cand.y
+                }
+                if !alreadyPresent {
+                    mergedCandidates.append(cand)
+                }
+            }
+            let maxCount = max(context.localKataGoConfig.maxCandidateCount, 8)
+            let reranked = mergedCandidates.prefix(maxCount).enumerated().map { idx, c in
+                AICandidateMove(
+                    x: c.x,
+                    y: c.y,
+                    winRatePercent: c.winRatePercent,
+                    scoreLead: c.scoreLead,
+                    visits: c.visits,
+                    rank: idx + 1,
+                    pv: c.pv,
+                    isPass: c.isPass,
+                    prior: c.prior,
+                    humanPrior: c.humanPrior,
+                    lcb: c.lcb,
+                    pvVisits: c.pvVisits,
+                    scoreStdev: c.scoreStdev,
+                    ownershipGrid: c.ownershipGrid
+                )
+            }
+
+            let mergedResult = LocalKataGoAnalysisResult(
+                queryID: altRes.queryID,
+                turnNumber: currentResult?.turnNumber ?? altRes.turnNumber,
+                boardSize: altRes.boardSize,
+                currentPlayer: altRes.currentPlayer,
+                blackWinRatePercent: currentResult?.blackWinRatePercent ?? altRes.blackWinRatePercent,
+                blackScoreLead: currentResult?.blackScoreLead ?? altRes.blackScoreLead,
+                visits: (currentResult?.visits ?? 0) + altRes.visits,
+                candidates: reranked,
+                ownershipGrid: currentResult?.ownershipGrid ?? altRes.ownershipGrid,
+                isDuringSearch: false,
+                scoreStdev: currentResult?.scoreStdev ?? altRes.scoreStdev,
+                utility: currentResult?.utility ?? altRes.utility,
+                humanWinRatePercent: currentResult?.humanWinRatePercent ?? altRes.humanWinRatePercent,
+                humanScoreLead: currentResult?.humanScoreLead ?? altRes.humanScoreLead,
+                humanScoreStdev: currentResult?.humanScoreStdev ?? altRes.humanScoreStdev,
+                policyGrid: currentResult?.policyGrid ?? altRes.policyGrid,
+                passPolicy: currentResult?.passPolicy ?? altRes.passPolicy,
+                humanPolicyGrid: currentResult?.humanPolicyGrid ?? altRes.humanPolicyGrid,
+                ownershipStdevGrid: currentResult?.ownershipStdevGrid ?? altRes.ownershipStdevGrid
+            )
+
+            var entry = archiveMoveAnalyses[currKey] ?? MoveStepAnalysis(
+                turnNumber: currTurn,
+                boardSize: sgf.boardSize,
+                move: currMove
+            )
+            entry.local = mergedResult
+            entry.localErrorNote = nil
+            archiveMoveAnalyses[currKey] = entry
+            if currentArchiveStepKeyIfAvailable() == currKey {
+                archiveLocalAnalysis = mergedResult
+                let newMoves = altRes.candidates.prefix(3).map { $0.coordLabel(boardSize: sgf.boardSize) }.joined(separator: " / ")
+                aiStudyNote = "已发现替代选点：\(newMoves.isEmpty ? "无新选点" : newMoves)（已排除 \(archiveExcludedAlternativeMoves.count) 点）"
+            }
+            context.notify(.archive)
+        } catch is CancellationError {
+            // Cancelled cleanly
+        } catch {
+            context.showToast("探索替代选点失败：\(error.localizedDescription)", isError: true)
         }
     }
 
@@ -732,146 +939,142 @@ final class ArchiveStore {
         let totalMoves = sgf.moves.count
         let turns = context.localKataGoConfig.fullScanStrideMode.sampleTurns(totalMoves: totalMoves)
         let line = archiveLine(sgf)
-        let scanVisits = context.localKataGoConfig.fullScanMaxVisits
+        let config = context.localKataGoConfig
+        let enableTwoStage = config.enableTwoStageFullScan
+        let coarseVisits = enableTwoStage
+            ? min(config.quickScanCoarseVisits, config.fullScanMaxVisits)
+            : config.fullScanMaxVisits
+        let deepVisits = enableTwoStage
+            ? max(config.fullScanMaxVisits, config.maxVisits / 2)
+            : config.fullScanMaxVisits
         let generation = archiveAnalysisGeneration
         let useDiskCache = context.diskAnalysisCacheEnabled
-        let config = context.localKataGoConfig
 
         isScanningFullGameLocalKataGo = true
+        localKataGoScanStage = .coarseSweep
         localKataGoScanProgress = (0, turns.count)
         jueyiPoints = []
-        aiStudyNote = "本地 KataGo 全盘扫描中 (0/\(turns.count) · 每点 \(scanVisits) visits · \(line.rules.rawValue))…"
+        let quickTag = config.isQuickScanModelAvailable ? " · 快扫副引擎" : ""
+        let stageDesc = enableTwoStage
+            ? "二阶段全盘扫描中（阶段1粗扫 \(coarseVisits)v → 阶段2错着深算 \(deepVisits)v\(quickTag)）…"
+            : "本地 KataGo 全盘扫描中 (0/\(turns.count) · 每点 \(coarseVisits) visits · \(line.rules.rawValue))…"
+        aiStudyNote = stageDesc
         context.notify(.archive)
 
         localScanTask?.cancel()
         localScanTask = Task { [weak self] in
             guard let self else { return }
             do {
-                // First reuse any disk-cached turns so re-scanning a previously reviewed SGF is instant
-                var missingTurns: [Int] = []
-                if useDiskCache {
-                    for t in turns {
-                        let key = line.prefix(t).cacheKey(config: config)
-                        if let cached = await LocalKataGoAnalysisCache.shared.lookup(key: key, minVisits: scanVisits) {
-                            guard !Task.isCancelled, self.archiveAnalysisGeneration == generation else { return }
+                let scanResult = try await self.context.kataGoEngineHub.runTwoStageFullScan(
+                    line: line,
+                    turns: turns,
+                    coarseVisits: coarseVisits,
+                    deepVisits: deepVisits,
+                    enableTwoStage: enableTwoStage,
+                    blunderScoreThreshold: config.twoStageBlunderThresholdPoints,
+                    maxDeepRevisitTurns: config.twoStageDeepRevisitMaxCount,
+                    useDiskCache: useDiskCache,
+                    onTurn: { [weak self] turnRes, progress in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.isScanningFullGameLocalKataGo, self.archiveAnalysisGeneration == generation else { return }
+                            let t = turnRes.turnNumber
                             let stepKey = "main-\(t)"
                             var entry = self.archiveMoveAnalyses[stepKey] ?? MoveStepAnalysis(
                                 turnNumber: t,
                                 boardSize: sgf.boardSize,
-                                move: t > 0 ? sgf.moves[t - 1] : nil
+                                move: (t > 0 && t <= sgf.moves.count) ? sgf.moves[t - 1] : nil
                             )
-                            if (entry.local?.visits ?? 0) < cached.visits {
-                                entry.local = cached
+                            if progress.stage == .deepRevisit || (entry.local?.visits ?? 0) <= turnRes.visits {
+                                entry.local = turnRes
                                 entry.localErrorNote = nil
                                 self.archiveMoveAnalyses[stepKey] = entry
                             }
-                            self.jueyiPoints.append(JueyiWinRatePoint(
+                            if !self.isInArchiveVariation && self.currentMoveIndex == t {
+                                self.archiveLocalAnalysis = entry.local
+                            }
+
+                            var pts = self.jueyiPoints.filter { $0.moveNumber != t }
+                            pts.append(JueyiWinRatePoint(
                                 moveNumber: t,
-                                blackWinRate: cached.blackWinRatePercent,
-                                scoreLead: cached.blackScoreLead
+                                blackWinRate: turnRes.blackWinRatePercent,
+                                scoreLead: turnRes.blackScoreLead
                             ))
-                        } else {
-                            missingTurns.append(t)
-                        }
-                    }
-                    if !self.jueyiPoints.isEmpty {
-                        self.jueyiPoints.sort { $0.moveNumber < $1.moveNumber }
-                        self.localKataGoScanProgress = (self.jueyiPoints.count, turns.count)
-                        if let cur = self.archiveMoveAnalyses["main-\(self.currentMoveIndex)"]?.local {
-                            self.archiveLocalAnalysis = cur
-                        }
-                        self.context.notify(.archive)
-                    }
-                } else {
-                    missingTurns = turns
-                }
-
-                if !missingTurns.isEmpty {
-                    let results = try await self.context.localKataGoAnalysis.analyzeGameTurns(
-                        boardSize: sgf.boardSize,
-                        setupBlack: sgf.setupBlack,
-                        setupWhite: sgf.setupWhite,
-                        moves: sgf.moves,
-                        initialPlayer: line.initialPlayer,
-                        turns: missingTurns,
-                        komi: line.komi,
-                        maxVisits: scanVisits,
-                        rules: line.rules.rawValue,
-                        priority: -5,
-                        onTurn: { [weak self] turnRes in
-                            Task { @MainActor [weak self] in
-                                guard let self, self.isScanningFullGameLocalKataGo, self.archiveAnalysisGeneration == generation else { return }
-                                let t = turnRes.turnNumber
-                                let stepKey = "main-\(t)"
-                                var entry = self.archiveMoveAnalyses[stepKey] ?? MoveStepAnalysis(
-                                    turnNumber: t,
-                                    boardSize: sgf.boardSize,
-                                    move: (t > 0 && t <= sgf.moves.count) ? sgf.moves[t - 1] : nil
-                                )
-                                if (entry.local?.visits ?? 0) <= turnRes.visits {
-                                    entry.local = turnRes
-                                    entry.localErrorNote = nil
-                                    self.archiveMoveAnalyses[stepKey] = entry
-                                }
-                                if !self.isInArchiveVariation && self.currentMoveIndex == t {
-                                    self.archiveLocalAnalysis = turnRes
-                                }
-
-                                var pts = self.jueyiPoints.filter { $0.moveNumber != t }
-                                pts.append(JueyiWinRatePoint(
-                                    moveNumber: t,
-                                    blackWinRate: turnRes.blackWinRatePercent,
-                                    scoreLead: turnRes.blackScoreLead
-                                ))
-                                pts.sort { $0.moveNumber < $1.moveNumber }
-                                self.jueyiPoints = pts
-                                let done = pts.count
-                                let total = self.localKataGoScanProgress.total
-                                self.localKataGoScanProgress = (done, total)
-                                self.aiStudyNote = String(
-                                    format: "本地 KataGo 全盘扫描中 (%d/%d) · 第 %d 手黑胜率 %.1f%%",
-                                    done, total, t, turnRes.blackWinRatePercent
-                                )
-                                self.context.notify(.archive)
+                            pts.sort { $0.moveNumber < $1.moveNumber }
+                            self.jueyiPoints = pts
+                            self.localKataGoScanStage = progress.stage
+                            self.localKataGoScanProgress = (progress.stageCompleted, progress.stageTotal)
+                            let stageLabel: String
+                            switch progress.stage {
+                            case .coarseSweep:
+                                stageLabel = progress.usedQuickScanEngine ? "阶段1 快扫引擎粗扫" : "阶段1 全盘粗扫"
+                            case .deepRevisit:
+                                stageLabel = "阶段2 恶手主引擎深算"
+                            @unknown default:
+                                stageLabel = "全盘扫描"
                             }
-                            if useDiskCache {
-                                let t = turnRes.turnNumber
-                                let key = line.prefix(t).cacheKey(config: config)
-                                Task { await LocalKataGoAnalysisCache.shared.store(key: key, result: turnRes) }
-                            }
-                        }
-                    )
-                    guard !Task.isCancelled, self.archiveAnalysisGeneration == generation else { return }
-                    for turnRes in results {
-                        let t = turnRes.turnNumber
-                        let stepKey = "main-\(t)"
-                        var entry = self.archiveMoveAnalyses[stepKey] ?? MoveStepAnalysis(
-                            turnNumber: t,
-                            boardSize: sgf.boardSize,
-                            move: (t > 0 && t <= sgf.moves.count) ? sgf.moves[t - 1] : nil
-                        )
-                        if (entry.local?.visits ?? 0) <= turnRes.visits {
-                            entry.local = turnRes
-                            entry.localErrorNote = nil
-                            self.archiveMoveAnalyses[stepKey] = entry
+                            self.aiStudyNote = String(
+                                format: "%@ (%d/%d) · 第 %d 手黑胜率 %.1f%% (%d v)",
+                                stageLabel,
+                                progress.stageCompleted,
+                                progress.stageTotal,
+                                t,
+                                turnRes.blackWinRatePercent,
+                                turnRes.visits
+                            )
+                            self.context.notify(.archive)
                         }
                     }
-                }
-
+                )
                 guard !Task.isCancelled, self.archiveAnalysisGeneration == generation else { return }
+                for (t, turnRes) in scanResult.resultsByTurn {
+                    let stepKey = "main-\(t)"
+                    var entry = self.archiveMoveAnalyses[stepKey] ?? MoveStepAnalysis(
+                        turnNumber: t,
+                        boardSize: sgf.boardSize,
+                        move: (t > 0 && t <= sgf.moves.count) ? sgf.moves[t - 1] : nil
+                    )
+                    if (entry.local?.visits ?? 0) <= turnRes.visits || scanResult.deepRevisitedTurns.contains(t) {
+                        entry.local = turnRes
+                        entry.localErrorNote = nil
+                        self.archiveMoveAnalyses[stepKey] = entry
+                    }
+                }
+                if !self.isInArchiveVariation, let cur = self.archiveMoveAnalyses["main-\(self.currentMoveIndex)"]?.local {
+                    self.archiveLocalAnalysis = cur
+                }
+
                 self.isScanningFullGameLocalKataGo = false
                 if let summary = self.archiveReviewSummary {
+                    let deepNote = scanResult.deepRevisitedTurns.isEmpty
+                        ? ""
+                        : " · 错着深算 \(scanResult.deepRevisitedTurns.count) 处"
                     self.aiStudyNote = String(
-                        format: "全盘复盘完成（共 %d 节点）· 黑吻合度 %.1f%% / 白吻合度 %.1f%% · 发现 %d 处问题手",
+                        format: "全盘复盘完成（%d 节点%@）· 黑 %.1f%%（加权 %.1f%%）/ 白 %.1f%%（加权 %.1f%%）· %d 处问题手",
                         self.jueyiPoints.count,
+                        deepNote,
                         summary.blackStats.accuracyPercent,
+                        summary.blackStats.complexityWeightedAccuracyPercent,
                         summary.whiteStats.accuracyPercent,
+                        summary.whiteStats.complexityWeightedAccuracyPercent,
                         summary.topBlunders.count
                     )
                 } else {
                     self.aiStudyNote = "本地 KataGo 全盘胜率曲线生成完毕（共采样 \(self.jueyiPoints.count) 个节点，拖动曲线可跳转手数）"
                 }
+                var mainlineMap: [Int: MoveStepAnalysis] = [:]
+                for (k, v) in self.archiveMoveAnalyses where k.hasPrefix("main-") {
+                    mainlineMap[v.turnNumber] = v
+                }
+                let gKey = self.selectedChessBook?.chessID ?? "archive-\(sgf.moves.count)-\(sgf.blackPlayer)-\(sgf.whitePlayer)"
+                let gTitle = self.selectedChessBook?.title.isEmpty == false
+                    ? (self.selectedChessBook?.title ?? "本地棋谱")
+                    : "\(sgf.blackPlayer.isEmpty ? "黑" : sgf.blackPlayer) vs \(sgf.whitePlayer.isEmpty ? "白" : sgf.whitePlayer)"
+                self.onFullGameScanCompleted?(sgf, gKey, gTitle, self.archiveLine(sgf), mainlineMap)
+
                 context.sound?.playTurnChime()
+                self.context.notify(.archive)
+            } catch is CancellationError {
+                self.isScanningFullGameLocalKataGo = false
                 self.context.notify(.archive)
             } catch {
                 guard !Task.isCancelled else { return }
@@ -887,8 +1090,246 @@ final class ArchiveStore {
         localScanTask = nil
         if isScanningFullGameLocalKataGo {
             isScanningFullGameLocalKataGo = false
-            Task { await context.localKataGoAnalysis.terminateAllQueries() }
+            Task {
+                await context.localKataGoAnalysis.terminateAllQueries()
+                await context.kataGoEngineHub.stopQuickScan()
+            }
             context.notify(.archive)
+        }
+    }
+
+    // MARK: - HumanSL 7-Anchor Rank Estimation (Phase 3)
+
+    private var rankHistoryStorageKey: String {
+        let uid = context.myUID
+        return "openfoxgo.humansl.rankHistory.\(uid > 0 ? String(uid) : "guest")"
+    }
+
+    func refreshHumanSLRankTrend() {
+        let records = loadHumanSLRankHistory()
+        humanSLRankTrend = HumanSLRankEstimator.computeTrend(from: records, window: 12)
+    }
+
+    private func loadHumanSLRankHistory() -> [HumanSLRankHistoryRecord] {
+        guard let data = UserDefaults.standard.data(forKey: rankHistoryStorageKey),
+              let decoded = try? JSONDecoder().decode([HumanSLRankHistoryRecord].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    private func appendHumanSLRankHistory(_ newRecords: [HumanSLRankHistoryRecord]) {
+        guard !newRecords.isEmpty else { return }
+        var existing = loadHumanSLRankHistory()
+        for record in newRecords {
+            existing.removeAll { $0.gameKey == record.gameKey && $0.color == record.color }
+            existing.append(record)
+        }
+        if existing.count > 100 {
+            existing = Array(existing.suffix(100))
+        }
+        if let encoded = try? JSONEncoder().encode(existing) {
+            UserDefaults.standard.set(encoded, forKey: rankHistoryStorageKey)
+        }
+        humanSLRankTrend = HumanSLRankEstimator.computeTrend(from: existing, window: 12)
+    }
+
+    /// Runs a fast 7-anchor (`20k..9d`) 1-visit HumanSL policy batch over the open SGF to estimate
+    /// continuous playing strength overall and per phase (opening / middle / endgame).
+    func runHumanSLRankEstimation() {
+        guard let sgf = activeSGF, sgf.moves.count >= 6 else {
+            context.showToast("棋谱手数不足（至少需要 6 手）", isError: true)
+            return
+        }
+        guard context.localKataGoConfig.isReadyForAnalysis else {
+            context.showToast("未检测到本地 KataGo 引擎，请先配置路径", isError: true)
+            return
+        }
+        guard context.localKataGoConfig.isHumanModelAvailable else {
+            context.showToast("尚未配置 HumanSL 拟人权重（如 b18c384nbt-humanv0），请先在权重管理器下载并设为拟人模型", isError: true)
+            return
+        }
+
+        if isEstimatingHumanSLRank {
+            cancelHumanSLRankEstimation()
+            return
+        }
+
+        stopArchivePonder()
+        humanSLRankTask?.cancel()
+
+        let position = archiveLine(sgf)
+        let generation = archiveAnalysisGeneration
+        let gameKey = selectedChessBook?.chessID ?? "local-\(sgf.moves.count)-\(sgf.blackPlayer)-\(sgf.whitePlayer)"
+        let myNick = context.myNickname
+        isEstimatingHumanSLRank = true
+        humanSLRankProgress = HumanSLRankEstimationProgress(
+            completedAnchors: 0,
+            totalAnchors: HumanSLRankAnchor.standardAnchors.count,
+            currentAnchorLabel: HumanSLRankAnchor.standardAnchors.first?.displayLabel ?? "20k"
+        )
+        aiStudyNote = "正在通过 HumanSL 7 锚点（20k–9d）批量估算双方棋力…"
+        context.notify(.archive)
+
+        humanSLRankTask = Task { [weak self] in
+            guard let self else { return }
+            let token = await self.context.kataGoEngineHub.beginInteractiveWork()
+            defer {
+                let hub = self.context.kataGoEngineHub
+                Task { await hub.endInteractiveWork(token) }
+            }
+            do {
+                let estimate = try await HumanSLRankEstimator.estimateGame(
+                    engine: self.context.localKataGoAnalysis,
+                    position: position,
+                    priority: KataGoAnalysisPriorityLane.interactiveStep.rawValue,
+                    onProgress: { [weak self] progress in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.isEstimatingHumanSLRank, self.archiveAnalysisGeneration == generation else { return }
+                            self.humanSLRankProgress = progress
+                            self.aiStudyNote = "HumanSL 棋力估算中 (\(progress.completedAnchors)/\(progress.totalAnchors) · \(progress.currentAnchorLabel))…"
+                            self.context.notify(.archive)
+                        }
+                    }
+                )
+                guard !Task.isCancelled, self.archiveAnalysisGeneration == generation else { return }
+                self.isEstimatingHumanSLRank = false
+                self.humanSLRankProgress = nil
+                self.currentHumanSLRankEstimate = estimate
+
+                // Record personal history when user's nickname matches Black/White, or fallback to Black for local self-review
+                var newRecords: [HumanSLRankHistoryRecord] = []
+                if let b = estimate.black, (!myNick.isEmpty && sgf.blackPlayer.contains(myNick)) || (sgf.whitePlayer != myNick && estimate.white == nil) {
+                    newRecords.append(HumanSLRankHistoryRecord(
+                        gameKey: gameKey, color: .black,
+                        estimatedRank: b.overall.estimatedRank,
+                        confidenceHalfWidth: b.overall.confidenceHalfWidth,
+                        openingRank: b.opening?.estimatedRank,
+                        middleGameRank: b.middleGame?.estimatedRank,
+                        endgameRank: b.endgame?.estimatedRank,
+                        moveCount: b.overall.moveCount
+                    ))
+                }
+                if let w = estimate.white, !myNick.isEmpty && sgf.whitePlayer.contains(myNick) {
+                    newRecords.append(HumanSLRankHistoryRecord(
+                        gameKey: gameKey, color: .white,
+                        estimatedRank: w.overall.estimatedRank,
+                        confidenceHalfWidth: w.overall.confidenceHalfWidth,
+                        openingRank: w.opening?.estimatedRank,
+                        middleGameRank: w.middleGame?.estimatedRank,
+                        endgameRank: w.endgame?.estimatedRank,
+                        moveCount: w.overall.moveCount
+                    ))
+                }
+                if newRecords.isEmpty, let b = estimate.black {
+                    newRecords.append(HumanSLRankHistoryRecord(
+                        gameKey: gameKey, color: .black,
+                        estimatedRank: b.overall.estimatedRank,
+                        confidenceHalfWidth: b.overall.confidenceHalfWidth,
+                        openingRank: b.opening?.estimatedRank,
+                        middleGameRank: b.middleGame?.estimatedRank,
+                        endgameRank: b.endgame?.estimatedRank,
+                        moveCount: b.overall.moveCount
+                    ))
+                }
+                self.appendHumanSLRankHistory(newRecords)
+
+                let trendSuffix = self.humanSLRankTrend.map { " · \($0.formattedSummary)" } ?? ""
+                self.aiStudyNote = estimate.summaryBannerText + trendSuffix
+                self.context.showToast("HumanSL 棋力估算完成")
+                self.context.notify(.archive)
+            } catch is CancellationError {
+                self.isEstimatingHumanSLRank = false
+                self.humanSLRankProgress = nil
+                self.context.notify(.archive)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isEstimatingHumanSLRank = false
+                self.humanSLRankProgress = nil
+                self.context.showToast("HumanSL 棋力估算失败：\(error.localizedDescription)", isError: true)
+                self.context.notify(.archive)
+            }
+        }
+    }
+
+    func cancelHumanSLRankEstimation() {
+        humanSLRankTask?.cancel()
+        humanSLRankTask = nil
+        if isEstimatingHumanSLRank {
+            isEstimatingHumanSLRank = false
+            humanSLRankProgress = nil
+            context.notify(.archive)
+        }
+    }
+
+    // MARK: - Local Tsumego Frame Analysis (Phase 4, 100% Offline)
+
+    func clearTsumegoFrame() {
+        guard activeTsumegoFrame != nil else { return }
+        activeTsumegoFrame = nil
+        aiStudyNote = "已退出死活框定分析模式"
+        context.notify(.archive)
+    }
+
+    /// Generates a non-destructive Tsumego exterior frame around the selected region (or auto-detected local stones)
+    /// and runs KataGo analysis with `allowMoves` + `ignorePreRootHistory: true`.
+    func runTsumegoFramedAnalysis(koBias: TsumegoKoThreatBias? = nil) async {
+        guard let sgf = activeSGF else {
+            context.showToast("请先打开一局棋谱或局部死活 SGF", isError: true)
+            return
+        }
+        guard context.localKataGoConfig.isReadyForAnalysis else {
+            context.showToast("未检测到本地 KataGo 引擎，无法执行死活框定分析", isError: true)
+            return
+        }
+
+        if let koBias { tsumegoKoBias = koBias }
+        stopArchivePonder()
+        let basePos = archiveLine(sgf).withMoves(archiveActiveMovesForAnalysis())
+        let explicitRect = archiveAnalysisRegion.map {
+            TsumegoBoardRect(minX: $0.minX, maxX: $0.maxX, minY: $0.minY, maxY: $0.maxY)
+        }
+        let frame = TsumegoFrameGenerator.generate(
+            from: basePos,
+            explicitRegion: explicitRect,
+            koThreatBias: tsumegoKoBias
+        )
+        activeTsumegoFrame = frame
+        let generation = archiveAnalysisGeneration
+        let targetVisits = max(200, context.localKataGoConfig.maxVisits)
+
+        isAnalyzingPosition = true
+        aiStudyNote = "\(frame.summaryText) · 局部深算中 (\(targetVisits) visits)…"
+        context.notify(.archive)
+
+        let token = await context.kataGoEngineHub.beginInteractiveWork()
+        defer {
+            Task { await self.context.kataGoEngineHub.endInteractiveWork(token) }
+            isAnalyzingPosition = false
+            context.notify(.archive)
+        }
+
+        do {
+            let res = try await context.localKataGoAnalysis.analyzePosition(
+                frame.framedPosition,
+                maxVisits: targetVisits,
+                includeOwnershipStdev: context.showOwnershipStdev,
+                priority: KataGoAnalysisPriorityLane.interactiveDeep.rawValue,
+                allowMoves: [frame.localAllowFilter],
+                ignorePreRootHistory: true,
+                supersedeGroup: "archive.tsumego"
+            )
+            guard !Task.isCancelled, archiveAnalysisGeneration == generation else { return }
+            archiveLocalAnalysis = res
+            let topHint = res.candidates.first.map {
+                $0.isPass ? "首推 PASS" : "首推 \(GoBoardPoint(x: $0.x, y: $0.y).displayLabel(boardSize: sgf.boardSize))"
+            } ?? ""
+            aiStudyNote = "\(frame.summaryText) · \(topHint) · \(res.summaryText)"
+            context.showToast("死活框定局部计算完成（\(res.visits) visits）")
+        } catch is CancellationError {
+            // Cancelled cleanly
+        } catch {
+            context.showToast("死活框定分析失败：\(error.localizedDescription)", isError: true)
         }
     }
 
@@ -924,7 +1365,9 @@ final class ArchiveStore {
                 archiveMoveAnalyses[currKey] = entry
             }
             aiStudyNote = resp.summaryText
-            scheduleArchiveDualStepAnalysis()
+            if isAutoAnalyzeEnabled {
+                scheduleArchiveDualStepAnalysis()
+            }
         } catch {
             guard !Task.isCancelled, archiveAnalysisGeneration == generation,
                   currentArchiveStepKeyIfAvailable() == currKey else { return }
@@ -1075,6 +1518,14 @@ final class ArchiveStore {
         isPonderingArchive = false
         archiveAnalysisRegion = nil
         isSelectingArchiveRegion = false
+        archiveExcludedAlternativeMoves = []
+        activeTsumegoFrame = nil
+        importedAnalysisSourceFormat = nil
+        humanSLRankTask?.cancel()
+        humanSLRankTask = nil
+        isEstimatingHumanSLRank = false
+        humanSLRankProgress = nil
+        currentHumanSLRankEstimate = nil
         archiveMoveAnalyses.removeAll()
     }
 
@@ -1129,7 +1580,7 @@ final class ArchiveStore {
         let isMainline: Bool
     }
 
-    func scheduleArchiveDualStepAnalysis() {
+    func scheduleArchiveDualStepAnalysis(force: Bool = false) {
         guard let sgf = activeSGF else { return }
         let (currKey, currTurn, currMove) = currentArchiveStepKeyAndMove(sgf: sgf)
         let currMoves = archiveActiveMovesForAnalysis()
@@ -1166,9 +1617,15 @@ final class ArchiveStore {
 
         archiveLocalAnalysis = archiveMoveAnalyses[currKey]?.local
 
+        guard isAutoAnalyzeEnabled || force else {
+            cancelStepAnalysis()
+            return
+        }
+
         let needAny = targets.contains { t in
             let existing = archiveMoveAnalyses[t.key]
-            let missLocal = context.localAnalysisEnabled && context.localKataGoConfig.isReadyForAnalysis && existing?.local == nil
+            let missLocal = context.localAnalysisEnabled && context.localKataGoConfig.isReadyForAnalysis &&
+                (existing?.local == nil || existing?.local?.isDuringSearch == true)
             let missRemote = context.remoteAnalysisEnabled && sgf.boardSize == 19 && existing?.remote == nil && existing?.remoteErrorNote == nil
             return missLocal || missRemote
         }
@@ -1227,7 +1684,9 @@ final class ArchiveStore {
 
         isEvaluatingArchiveLocal = true
         context.notify(.archive)
+        let interactiveToken = await context.kataGoEngineHub.beginInteractiveWork()
         defer {
+            Task { await self.context.kataGoEngineHub.endInteractiveWork(interactiveToken) }
             if archiveAnalysisGeneration == generation {
                 isEvaluatingArchiveLocal = false
                 context.notify(.archive)
@@ -1236,7 +1695,7 @@ final class ArchiveStore {
 
         for target in targets {
             guard !Task.isCancelled, archiveAnalysisGeneration == generation else { return }
-            if archiveMoveAnalyses[target.key]?.local != nil { continue }
+            if let existing = archiveMoveAnalyses[target.key]?.local, !existing.isDuringSearch { continue }
 
             let targetRegion: AnalysisRegionRect? = target.isCurrent ? activeRegion : nil
             let targetRegionSig = targetRegion?.signature ?? ""
@@ -1272,6 +1731,9 @@ final class ArchiveStore {
                 updateHandler = { [weak self] partial in
                     Task { @MainActor [weak self] in
                         guard let self, self.archiveAnalysisGeneration == generation else { return }
+                        if let existing = self.archiveMoveAnalyses[targetKey]?.local, !existing.isDuringSearch {
+                            return
+                        }
                         self.archiveMoveAnalyses[targetKey]?.local = partial
                         if let active = self.activeSGF,
                            self.currentArchiveStepKeyAndMove(sgf: active).key == targetKey {
@@ -1288,6 +1750,8 @@ final class ArchiveStore {
                 reportDuringSearchEvery: (target.isCurrent && reportInterval > 0) ? reportInterval : nil,
                 priority: target.isCurrent ? 10 : 1,
                 allowMoves: filters,
+                deduplicationKey: target.isCurrent ? "archive-step-\(cacheKey)-\(stepVisits)" : nil,
+                supersedeGroup: target.isCurrent ? "archive.interactive" : nil,
                 onUpdate: updateHandler
             ) {
                 guard !Task.isCancelled, archiveAnalysisGeneration == generation else { return }

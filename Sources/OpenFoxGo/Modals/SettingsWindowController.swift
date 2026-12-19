@@ -16,7 +16,7 @@ enum SettingsTab: Int, CaseIterable {
         case .general: return "通用与外观"
         case .gameplay: return "对弈与交互"
         case .audio: return "音效与提醒"
-        case .ai: return "AI 与引擎"
+        case .ai: return "AI 与可视化"
         case .network: return "网络与数据"
         }
     }
@@ -26,7 +26,7 @@ enum SettingsTab: Int, CaseIterable {
         case .general: return "gearshape"
         case .gameplay: return "circle.grid.3x3"
         case .audio: return "speaker.wave.2"
-        case .ai: return "cpu"
+        case .ai: return "sparkles"
         case .network: return "network"
         }
     }
@@ -64,7 +64,6 @@ final class SettingsWindowController: NSWindowController {
     private var activeTab: SettingsTab = .general
     private var isReloadingUI = false
     private var volumeSaveTask: Task<Void, Never>?
-    private var runtimeRefreshTask: Task<Void, Never>?
 
     private let contentHost = NSView()
     private var paneViews: [SettingsTab: NSView] = [:]
@@ -125,41 +124,25 @@ final class SettingsWindowController: NSWindowController {
     private let byoyomiTickCheck = NSButton(checkboxWithTitle: "读秒倒计时滴答音（最后 10 秒）", target: nil, action: nil)
     private var previewAudioButtons: [NSButton] = []
 
-    // MARK: - Pane 3: AI & Local KataGo
-    private let autoAnalyzeCheck = NSButton(checkboxWithTitle: "对弈、观战与打谱时逐手自动跟算", target: nil, action: nil)
-    private let localAnalysisCheck = NSButton(checkboxWithTitle: "启用本地 KataGo 引擎分析", target: nil, action: nil)
+    // MARK: - Pane 3: AI & Board Visualization
+    private let autoAnalyzePlayCheck = NSButton(checkboxWithTitle: "对弈", target: nil, action: nil)
+    private let autoAnalyzeSpectateCheck = NSButton(checkboxWithTitle: "观战", target: nil, action: nil)
+    private let autoAnalyzeArchiveCheck = NSButton(checkboxWithTitle: "打谱", target: nil, action: nil)
+    private let localAnalysisCheck = NSButton(checkboxWithTitle: "启用本地 AI 引擎分析", target: nil, action: nil)
     private let remoteAnalysisCheck = NSButton(checkboxWithTitle: "启用野狐远端云 AI 局势分析（关闭后不请求云端）", target: nil, action: nil)
-    private let policyHeatmapCheck = NSButton(checkboxWithTitle: "棋盘显示 Policy 策略网络先验热力图", target: nil, action: nil)
-    private let ownershipStdevCheck = NSButton(checkboxWithTitle: "棋盘高亮领地不确定度热点 (Ownership Stdev)", target: nil, action: nil)
-    private let deadStoneCheck = NSButton(checkboxWithTitle: "自动在死子上标注 × 标记", target: nil, action: nil)
-    private let diskCacheCheck = NSButton(checkboxWithTitle: "启用本地磁盘分析缓存（历史复盘与常见局面秒开）", target: nil, action: nil)
-    private let diskCacheStatsLabel = UIFactory.label("磁盘缓存：读取中…", size: 11, color: StudioTheme.secondaryText, monospacedDigits: true)
-    private let clearDiskCacheBtn = UIFactory.button(title: "清空磁盘缓存", symbol: "trash", controlSize: .small)
-    private let overlaySourcePopup = NSPopUpButton()
-
-    private let kataRuntimePill = PillBadge(text: "检测中", color: StudioTheme.secondaryText)
-    private let kataModelInfoLabel = UIFactory.label("", size: 11, color: StudioTheme.secondaryText, lines: 2)
-    private let kataEnvBenchmarkLabel = UIFactory.label("", size: 11, color: StudioTheme.secondaryText, lines: 3)
-    private let kataPresetSegment = NSSegmentedControl(
-        labels: KataGoPerformancePreset.allCases.map(\.shortBadgeText),
-        trackingMode: .selectOne,
-        target: nil,
-        action: nil
+    private let overlayCandidatesCheck = NSButton(checkboxWithTitle: "推荐选点", target: nil, action: nil)
+    private let overlayLocalTerritoryCheck = NSButton(checkboxWithTitle: "本地领地", target: nil, action: nil)
+    private let overlayRemoteTerritoryCheck = NSButton(checkboxWithTitle: "远端云领地", target: nil, action: nil)
+    private let policyHeatmapCheck = NSButton(checkboxWithTitle: "Policy 先验热力图", target: nil, action: nil)
+    private let ownershipStdevCheck = NSButton(checkboxWithTitle: "领地不确定度 (Stdev)", target: nil, action: nil)
+    private let deadStoneCheck = NSButton(checkboxWithTitle: "死子 × 标记", target: nil, action: nil)
+    private let openEngineCenterBtn = UIFactory.button(
+        title: "打开引擎与模型管理…",
+        symbol: "square.stack.3d.up",
+        prominent: true,
+        controlSize: .small,
+        tint: StudioTheme.indigo
     )
-    private let kataBackendPopup = NSPopUpButton()
-    private let kataSingleEngineCheck = NSButton(checkboxWithTitle: "本地人机对弈复用单 Analysis 进程（节省约 50% 显存/统一内存）", target: nil, action: nil)
-    private let kataAutoVisitsField = UIFactory.textField(placeholder: "100", controlSize: .small)
-    private let kataDeepVisitsField = UIFactory.textField(placeholder: "300", controlSize: .small)
-    private let kataCandidatesPopup = NSPopUpButton()
-    private let kataPVLenPopup = NSPopUpButton()
-    private let kataRulesPopup = NSPopUpButton()
-    private let kataKomiField = UIFactory.textField(placeholder: "7.5", controlSize: .small)
-    private let kataStopBtn = UIFactory.button(title: "停止引擎释放内存", symbol: "stop.circle", controlSize: .small, tint: StudioTheme.vermilion)
-    private let kataEnvProbeBtn = UIFactory.button(title: "版本/硬件探测", symbol: "cpu.fill", controlSize: .small, tint: StudioTheme.indigo)
-    private let kataBenchmarkBtn = UIFactory.button(title: "线程基准调优", symbol: "gauge.with.dots.needle.67percent", controlSize: .small, tint: StudioTheme.jade)
-
-    private let candidateOptions = [1, 2, 3, 4, 5, 6, 8, 10, 12]
-    private let pvLengthOptions = [4, 6, 8, 10, 12, 15, 20, 25]
 
     // MARK: - Pane 4: Network, Logs & Data
     private let networkStatusPill = PillBadge(text: "离线", color: StudioTheme.secondaryText)
@@ -208,7 +191,6 @@ final class SettingsWindowController: NSWindowController {
 
     deinit {
         volumeSaveTask?.cancel()
-        runtimeRefreshTask?.cancel()
     }
 
     // MARK: - Public API
@@ -216,9 +198,6 @@ final class SettingsWindowController: NSWindowController {
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
         reloadFromStore()
-        if activeTab == .ai {
-            refreshKataGoRuntimeStatus()
-        }
     }
 
     func selectTab(_ tab: SettingsTab) {
@@ -234,9 +213,6 @@ final class SettingsWindowController: NSWindowController {
             pane.pinEdges(to: contentHost)
         }
         reloadFromStore()
-        if tab == .ai && window?.isVisible == true {
-            refreshKataGoRuntimeStatus()
-        }
     }
 
     func selectTab(index: Int) {
@@ -265,7 +241,7 @@ final class SettingsWindowController: NSWindowController {
         paneViews[.general] = makeScrollablePane(cards: [buildAppearanceCard(), buildStartupAccountCard(), buildSoftwareUpdateCard()])
         paneViews[.gameplay] = makeScrollablePane(cards: [buildMoveInteractionCard(), buildPracticeAndArchiveCard()])
         paneViews[.audio] = makeScrollablePane(cards: [buildMasterAudioCard(), buildAudioCategoriesCard()])
-        paneViews[.ai] = makeScrollablePane(cards: [buildAnalysisSwitchesCard(), buildKataGoQuickCard()])
+        paneViews[.ai] = makeScrollablePane(cards: [buildAnalysisSwitchesCard(), buildExternalEngineEntryCard()])
         paneViews[.network] = makeScrollablePane(cards: [buildNetworkStabilityCard(), buildStorageLogsCard(), buildResetCard()])
     }
 
@@ -576,17 +552,36 @@ final class SettingsWindowController: NSWindowController {
         return btn
     }
 
-    // MARK: - Pane 3 Builders: AI & Engine
+    // MARK: - Pane 3 Builders: AI & Board Visualization
 
     private func buildAnalysisSwitchesCard() -> CardView {
-        autoAnalyzeCheck.target = self
-        autoAnalyzeCheck.action = #selector(autoAnalyzeToggled)
+        for chk in [autoAnalyzePlayCheck, autoAnalyzeSpectateCheck, autoAnalyzeArchiveCheck] {
+            chk.target = self
+            chk.action = #selector(autoAnalyzeSceneToggled)
+        }
+        autoAnalyzePlayCheck.toolTip = "在线对弈与本地摆棋/人机对练时逐手自动分析"
+        autoAnalyzeSpectateCheck.toolTip = "观看在线直播对局时逐手自动分析"
+        autoAnalyzeArchiveCheck.toolTip = "棋谱复盘与试下变化时逐手自动分析"
+
+        let autoScenesRow = UIFactory.hStack(spacing: 18, alignment: .centerY, views: [
+            autoAnalyzePlayCheck,
+            autoAnalyzeSpectateCheck,
+            autoAnalyzeArchiveCheck,
+        ])
 
         localAnalysisCheck.target = self
         localAnalysisCheck.action = #selector(localAnalysisToggled)
 
         remoteAnalysisCheck.target = self
         remoteAnalysisCheck.action = #selector(remoteAnalysisToggled)
+
+        for chk in [overlayCandidatesCheck, overlayLocalTerritoryCheck, overlayRemoteTerritoryCheck] {
+            chk.target = self
+            chk.action = #selector(overlayLayerToggled)
+        }
+        overlayCandidatesCheck.toolTip = "在棋盘上显示本地 AI 候选推荐选点与胜率"
+        overlayLocalTerritoryCheck.toolTip = "在棋盘上显示本地 AI 实空归属色块"
+        overlayRemoteTerritoryCheck.toolTip = "在棋盘上显示远端野狐云局势领地色块"
 
         policyHeatmapCheck.target = self
         policyHeatmapCheck.action = #selector(policyHeatmapToggled)
@@ -597,152 +592,56 @@ final class SettingsWindowController: NSWindowController {
         deadStoneCheck.target = self
         deadStoneCheck.action = #selector(deadStoneToggled)
 
-        diskCacheCheck.target = self
-        diskCacheCheck.action = #selector(diskCacheToggled)
-
-        clearDiskCacheBtn.target = self
-        clearDiskCacheBtn.action = #selector(clearDiskCacheClicked)
-
-        overlaySourcePopup.controlSize = .regular
-        overlaySourcePopup.removeAllItems()
-        for src in PlayOverlaySource.allCases {
-            overlaySourcePopup.addItem(withTitle: src.displayName)
-        }
-        overlaySourcePopup.target = self
-        overlaySourcePopup.action = #selector(overlaySourceChanged)
-
-        let diskCacheRow = UIFactory.hStack(spacing: 8, alignment: .centerY, views: [
-            diskCacheStatsLabel,
-            UIFactory.spacer(),
-            clearDiskCacheBtn,
+        let primaryOverlayRow = UIFactory.hStack(spacing: 18, alignment: .centerY, views: [
+            overlayCandidatesCheck,
+            overlayLocalTerritoryCheck,
+            overlayRemoteTerritoryCheck,
+        ])
+        let extraOverlayRow = UIFactory.hStack(spacing: 18, alignment: .centerY, views: [
+            policyHeatmapCheck,
+            ownershipStdevCheck,
+            deadStoneCheck,
+        ])
+        let overlayGroupStack = UIFactory.vStack(spacing: 8, alignment: .leading, views: [
+            primaryOverlayRow,
+            extraOverlayRow,
         ])
 
         return makeSectionCard(
-            title: "双引擎分析、可视化图层与磁盘缓存",
-            subtitle: "自由组合本地 KataGo 与远端云端 AI，配置 Policy / 不确定度 / 死子标记与持久化缓存",
+            title: "局势分析与棋盘可视化",
+            subtitle: "按需多选自动跟算场景、分析数据源与棋盘叠加图层",
             rows: [
-                autoAnalyzeCheck,
+                makeFormRow(
+                    label: "逐手自动分析",
+                    control: autoScenesRow,
+                    hint: "可多选需要自动跟算的场景；未勾选场景不会自动消耗算力，仍可手动点击分析"
+                ),
+                UIFactory.divider(),
                 localAnalysisCheck,
                 remoteAnalysisCheck,
                 UIFactory.divider(),
-                makeFormRow(label: "对弈棋盘叠加", control: overlaySourcePopup),
-                policyHeatmapCheck,
-                ownershipStdevCheck,
-                deadStoneCheck,
-                UIFactory.divider(),
-                diskCacheCheck,
-                diskCacheRow,
+                makeFormRow(
+                    label: "棋盘叠加图层",
+                    control: overlayGroupStack,
+                    hint: "可自由多选叠加在棋盘上的 AI 图层；全部取消勾选即隐藏所有棋盘 AI 标记"
+                ),
             ]
         )
     }
 
-    private func buildKataGoQuickCard() -> CardView {
-        kataPresetSegment.segmentStyle = .rounded
-        kataPresetSegment.controlSize = .small
-        kataPresetSegment.target = self
-        kataPresetSegment.action = #selector(kataPresetChanged)
+    private func buildExternalEngineEntryCard() -> CardView {
+        openEngineCenterBtn.target = self
+        openEngineCenterBtn.action = #selector(openEngineCenterClicked)
 
-        kataBackendPopup.controlSize = .small
-        kataBackendPopup.removeAllItems()
-        for mode in KataGoComputeBackendMode.allCases {
-            kataBackendPopup.addItem(withTitle: mode.displayName)
-        }
-        kataBackendPopup.target = self
-        kataBackendPopup.action = #selector(kataQuickFieldChanged)
-
-        kataSingleEngineCheck.controlSize = .small
-        kataSingleEngineCheck.target = self
-        kataSingleEngineCheck.action = #selector(kataQuickFieldChanged)
-
-        kataAutoVisitsField.translatesAutoresizingMaskIntoConstraints = false
-        kataAutoVisitsField.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        kataDeepVisitsField.translatesAutoresizingMaskIntoConstraints = false
-        kataDeepVisitsField.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        kataKomiField.translatesAutoresizingMaskIntoConstraints = false
-        kataKomiField.widthAnchor.constraint(equalToConstant: 64).isActive = true
-
-        kataCandidatesPopup.controlSize = .small
-        kataCandidatesPopup.removeAllItems()
-        for c in candidateOptions {
-            kataCandidatesPopup.addItem(withTitle: "前 \(c) 选点")
-        }
-        kataCandidatesPopup.target = self
-        kataCandidatesPopup.action = #selector(kataQuickFieldChanged)
-
-        kataPVLenPopup.controlSize = .small
-        kataPVLenPopup.removeAllItems()
-        for l in pvLengthOptions {
-            kataPVLenPopup.addItem(withTitle: "\(l) 手变化")
-        }
-        kataPVLenPopup.target = self
-        kataPVLenPopup.action = #selector(kataQuickFieldChanged)
-
-        kataRulesPopup.controlSize = .small
-        kataRulesPopup.removeAllItems()
-        for rule in KataGoRuleSet.allCases {
-            kataRulesPopup.addItem(withTitle: rule.displayName)
-        }
-        kataRulesPopup.target = self
-        kataRulesPopup.action = #selector(kataRulesChanged)
-
-        let applyVisitsBtn = UIFactory.button(title: "应用参数", symbol: "checkmark.circle", prominent: true, controlSize: .small, target: self, action: #selector(kataQuickFieldChanged))
-
-        let visitsRow = UIFactory.hStack(spacing: 8, alignment: .centerY, views: [
-            UIFactory.label("自动跟算", size: 11, color: StudioTheme.secondaryText),
-            kataAutoVisitsField,
-            UIFactory.label("深度分析", size: 11, color: StudioTheme.secondaryText),
-            kataDeepVisitsField,
-            UIFactory.label("贴目", size: 11, color: StudioTheme.secondaryText),
-            kataKomiField,
-            applyVisitsBtn,
-        ])
-
-        let overlayTuneRow = UIFactory.hStack(spacing: 8, alignment: .centerY, views: [
-            kataCandidatesPopup,
-            kataPVLenPopup,
-        ])
-
-        let autoDetectBtn = UIFactory.button(title: "自动探测", symbol: "sparkle.magnifyingglass", controlSize: .small, target: self, action: #selector(kataAutoDetect))
-        kataEnvProbeBtn.target = self
-        kataEnvProbeBtn.action = #selector(kataEnvProbeClicked)
-        kataBenchmarkBtn.target = self
-        kataBenchmarkBtn.action = #selector(kataBenchmarkClicked)
-        kataStopBtn.target = self
-        kataStopBtn.action = #selector(kataStopEngines)
-        let clearCacheBtn = UIFactory.button(title: "清空内存缓存", symbol: "sparkles", controlSize: .small, target: self, action: #selector(kataClearCache))
-        let openAdvancedBtn = UIFactory.button(title: "高级引擎配置…", symbol: "slider.horizontal.3", controlSize: .small, tint: StudioTheme.indigo, target: self, action: #selector(openAdvancedKataGo))
-
-        let probeActions = UIFactory.hStack(spacing: 8, alignment: .centerY, views: [
-            autoDetectBtn,
-            kataEnvProbeBtn,
-            kataBenchmarkBtn,
+        let row = UIFactory.hStack(spacing: 10, alignment: .centerY, views: [
+            openEngineCenterBtn,
             UIFactory.spacer(),
-        ])
-
-        let footerActions = UIFactory.hStack(spacing: 8, alignment: .centerY, views: [
-            kataStopBtn,
-            clearCacheBtn,
-            UIFactory.spacer(),
-            openAdvancedBtn,
         ])
 
         return makeSectionCard(
-            title: "本地 KataGo 引擎配置",
-            trailingBadge: kataRuntimePill,
-            rows: [
-                kataModelInfoLabel,
-                kataEnvBenchmarkLabel,
-                UIFactory.divider(),
-                makeFormRow(label: "性能档位预设", control: kataPresetSegment),
-                makeFormRow(label: "硬件加速后端", control: kataBackendPopup),
-                kataSingleEngineCheck,
-                makeFormRow(label: "选点与变化图", control: overlayTuneRow),
-                makeFormRow(label: "规则体系", control: kataRulesPopup),
-                makeFormRow(label: "搜索量与贴目", control: visitsRow),
-                UIFactory.divider(),
-                probeActions,
-                footerActions,
-            ]
+            title: "本地引擎与神经网络模型",
+            subtitle: "神经网络模型管理（Application Support 托管与在线下载）及引擎参数调整已合并至独立窗口",
+            rows: [row]
         )
     }
 
@@ -837,12 +736,9 @@ final class SettingsWindowController: NSWindowController {
     private func bindStore() {
         store.didChange
             .filter { $0 == .settings || $0 == .auth || $0 == .liveGame || $0 == .archive || $0 == .diagnostics || $0 == .updates }
-            .sink { [weak self] domain in
+            .sink { [weak self] _ in
                 guard let self, self.window?.isVisible == true else { return }
                 self.reloadFromStore()
-                if self.activeTab == .ai && (domain == .diagnostics || domain == .settings) {
-                    self.refreshKataGoRuntimeStatus()
-                }
             }
             .store(in: &cancellables)
     }
@@ -948,77 +844,22 @@ final class SettingsWindowController: NSWindowController {
             btn.isEnabled = audioOn
         }
 
-        // Pane 3: AI & Local KataGo
-        autoAnalyzeCheck.state = store.context.autoAnalyzeEveryMove ? .on : .off
+        // Pane 3: AI & Board Visualization
+        let autoScenes = store.context.autoAnalyzeScenes
+        autoAnalyzePlayCheck.state = autoScenes.contains(.play) ? .on : .off
+        autoAnalyzeSpectateCheck.state = autoScenes.contains(.spectate) ? .on : .off
+        autoAnalyzeArchiveCheck.state = autoScenes.contains(.archive) ? .on : .off
         localAnalysisCheck.state = store.context.localAnalysisEnabled ? .on : .off
         remoteAnalysisCheck.state = store.context.remoteAnalysisEnabled ? .on : .off
+
+        let overlayLayers = store.play.playOverlayLayers
+        overlayCandidatesCheck.state = overlayLayers.contains(.localCandidates) ? .on : .off
+        overlayLocalTerritoryCheck.state = overlayLayers.contains(.localTerritory) ? .on : .off
+        overlayRemoteTerritoryCheck.state = overlayLayers.contains(.remoteTerritory) ? .on : .off
+        overlayRemoteTerritoryCheck.isEnabled = store.context.remoteAnalysisEnabled
         policyHeatmapCheck.state = store.context.showPolicyHeatmap ? .on : .off
         ownershipStdevCheck.state = store.context.showOwnershipStdev ? .on : .off
         deadStoneCheck.state = store.context.showDeadStoneMarkers ? .on : .off
-        diskCacheCheck.state = store.context.diskAnalysisCacheEnabled ? .on : .off
-        if let stats = store.settings.kataGoDiskCacheStats {
-            let mb = Double(stats.totalBytes) / (1024.0 * 1024.0)
-            diskCacheStatsLabel.stringValue = String(format: "磁盘缓存：%d 条局面记录 · %.2f MB", stats.fileCount, mb)
-            clearDiskCacheBtn.isEnabled = stats.fileCount > 0
-        } else {
-            diskCacheStatsLabel.stringValue = "磁盘缓存：点击探测或分析后自动统计"
-            clearDiskCacheBtn.isEnabled = true
-        }
-        if let idx = PlayOverlaySource.allCases.firstIndex(of: store.play.playOverlaySource) {
-            overlaySourcePopup.selectItem(at: idx)
-        }
-
-        let cfg = store.context.localKataGoConfig
-        if cfg.isReadyForAnalysis {
-            let humanTag = cfg.isHumanModelAvailable ? " · 已配置 HumanSL" : ""
-            kataModelInfoLabel.stringValue = "权重：\(cfg.activeModelFileName)\(humanTag)\n程序：\(cfg.binaryPath)"
-        } else {
-            kataModelInfoLabel.stringValue = "未检测到可用的本地 KataGo 可执行文件或权重，点击「自动探测」或进入「高级引擎配置…」指定路径。"
-        }
-
-        var envLines: [String] = []
-        if let rep = store.settings.kataGoEnvReport {
-            envLines.append("环境：\(rep.summaryText)")
-            if let warn = rep.compatibilityWarning {
-                envLines.append("⚠ \(warn)")
-            }
-        }
-        if let bench = store.settings.kataGoBenchmarkResult {
-            envLines.append("基准：\(bench.summaryText)")
-        }
-        kataEnvBenchmarkLabel.stringValue = envLines.joined(separator: "\n")
-        kataEnvBenchmarkLabel.isHidden = envLines.isEmpty
-        kataEnvProbeBtn.title = store.settings.isProbingKataGoEnv ? "探测中…" : "版本/硬件探测"
-        kataEnvProbeBtn.isEnabled = !store.settings.isProbingKataGoEnv && cfg.isBinaryAvailable
-        kataBenchmarkBtn.title = store.settings.isRunningKataGoBenchmark ? "基准测速中…" : "线程基准调优"
-        kataBenchmarkBtn.isEnabled = !store.settings.isRunningKataGoBenchmark && cfg.isReadyForAnalysis
-
-        if let idx = KataGoPerformancePreset.allCases.firstIndex(of: cfg.preset) {
-            kataPresetSegment.selectedSegment = idx
-        }
-        if let idx = KataGoComputeBackendMode.allCases.firstIndex(of: cfg.computeBackend) {
-            kataBackendPopup.selectItem(at: idx)
-        }
-        kataSingleEngineCheck.state = cfg.useSingleEngineForPlay ? .on : .off
-        if kataAutoVisitsField.currentEditor() == nil {
-            kataAutoVisitsField.stringValue = "\(cfg.autoStepMaxVisits)"
-        }
-        if kataDeepVisitsField.currentEditor() == nil {
-            kataDeepVisitsField.stringValue = "\(cfg.maxVisits)"
-        }
-        if kataKomiField.currentEditor() == nil {
-            kataKomiField.stringValue = String(format: "%.1f", cfg.defaultKomi)
-        }
-        if let idx = candidateOptions.enumerated().min(by: { abs($0.element - cfg.maxCandidateCount) < abs($1.element - cfg.maxCandidateCount) })?.offset {
-            kataCandidatesPopup.selectItem(at: idx)
-        }
-        if let idx = pvLengthOptions.enumerated().min(by: { abs($0.element - cfg.pvMaxLength) < abs($1.element - cfg.pvMaxLength) })?.offset {
-            kataPVLenPopup.selectItem(at: idx)
-        }
-        if let rule = KataGoRuleSet(rawValue: cfg.rules),
-           let idx = KataGoRuleSet.allCases.firstIndex(of: rule) {
-            kataRulesPopup.selectItem(at: idx)
-        }
 
         // Pane 4: Network & Data
         if let status = store.context.fgwStatus {
@@ -1030,30 +871,11 @@ final class SettingsWindowController: NSWindowController {
             networkDetailLabel.stringValue = store.reconnectStatusText.isEmpty ? "正在尝试恢复网关连接…" : store.reconnectStatusText
         } else {
             networkStatusPill.configure(text: "离线", color: StudioTheme.secondaryText)
-            networkDetailLabel.stringValue = "当前未连接野狐 FGW 实时网关（本地摆棋、打谱与本地 KataGo 仍可完整离线使用）"
+            networkDetailLabel.stringValue = "当前未连接野狐 FGW 实时网关（本地摆棋、打谱与本地 AI 仍可完整离线使用）"
         }
         autoReconnectCheck.state = store.context.autoReconnectEnabled ? .on : .off
         reconnectNowBtn.isEnabled = !store.isReconnectingFGW && (store.context.isConnectedFGW || store.context.savedCredentials.hasSavedLoginCredentials)
         clearCredsBtn.isEnabled = store.context.savedCredentials.hasSavedLoginCredentials
-    }
-
-    private func refreshKataGoRuntimeStatus() {
-        runtimeRefreshTask?.cancel()
-        runtimeRefreshTask = Task { [weak self] in
-            guard let self else { return }
-            async let statusTask = self.store.settings.fetchLocalKataGoRuntimeStatus()
-            async let cacheStatsTask = self.store.settings.refreshKataGoDiskCacheStats(notifyObservers: false)
-            let (status, stats) = await (statusTask, cacheStatsTask)
-            guard !Task.isCancelled else { return }
-            let color: NSColor = !status.isConfigured
-                ? StudioTheme.vermilion
-                : (status.anyProcessRunning ? StudioTheme.jade : StudioTheme.indigo)
-            self.kataRuntimePill.configure(text: status.summaryBadgeText, color: color)
-            self.kataStopBtn.isEnabled = status.anyProcessRunning
-            let mb = Double(stats.totalBytes) / (1024.0 * 1024.0)
-            self.diskCacheStatsLabel.stringValue = String(format: "磁盘缓存：%d 条局面记录 · %.2f MB", stats.fileCount, mb)
-            self.clearDiskCacheBtn.isEnabled = stats.fileCount > 0
-        }
     }
 
     // MARK: - Actions: General & Appearance
@@ -1188,9 +1010,19 @@ final class SettingsWindowController: NSWindowController {
 
     // MARK: - Actions: AI & Local KataGo
 
-    @objc private func autoAnalyzeToggled() {
+    @objc private func autoAnalyzeSceneToggled() {
         guard !isReloadingUI else { return }
-        store.settings.setAutoAnalyzeEveryMove(autoAnalyzeCheck.state == .on)
+        var scenes: AutoAnalyzeScenes = .none
+        if autoAnalyzePlayCheck.state == .on {
+            scenes.insert(.play)
+        }
+        if autoAnalyzeSpectateCheck.state == .on {
+            scenes.insert(.spectate)
+        }
+        if autoAnalyzeArchiveCheck.state == .on {
+            scenes.insert(.archive)
+        }
+        store.settings.setAutoAnalyzeScenes(scenes)
     }
 
     @objc private func localAnalysisToggled() {
@@ -1218,103 +1050,23 @@ final class SettingsWindowController: NSWindowController {
         store.settings.setShowDeadStoneMarkers(deadStoneCheck.state == .on)
     }
 
-    @objc private func diskCacheToggled() {
+    @objc private func overlayLayerToggled() {
         guard !isReloadingUI else { return }
-        store.settings.setDiskAnalysisCacheEnabled(diskCacheCheck.state == .on)
-    }
-
-    @objc private func clearDiskCacheClicked() {
-        Task { await store.settings.clearKataGoDiskCache() }
-    }
-
-    @objc private func kataEnvProbeClicked() {
-        Task { await store.settings.probeLocalKataGoEnvironment() }
-    }
-
-    @objc private func kataBenchmarkClicked() {
-        Task { await store.settings.runLocalKataGoBenchmark(autoApplyRecommendedThreads: true) }
-    }
-
-    @objc private func overlaySourceChanged() {
-        guard !isReloadingUI else { return }
-        let all = PlayOverlaySource.allCases
-        let idx = overlaySourcePopup.indexOfSelectedItem
-        guard idx >= 0, idx < all.count else { return }
-        store.play.setPlayOverlaySource(all[idx])
-    }
-
-    @objc private func kataPresetChanged() {
-        guard !isReloadingUI else { return }
-        let all = KataGoPerformancePreset.allCases
-        let idx = kataPresetSegment.selectedSegment
-        guard idx >= 0, idx < all.count else { return }
-        let preset = all[idx]
-        if preset == .custom { return }
-        Task { await store.settings.applyLocalKataGoPreset(preset) }
-    }
-
-    @objc private func kataRulesChanged() {
-        guard !isReloadingUI else { return }
-        let all = KataGoRuleSet.allCases
-        let idx = kataRulesPopup.indexOfSelectedItem
-        guard idx >= 0, idx < all.count else { return }
-        let rule = all[idx]
-        var cfg = store.context.localKataGoConfig
-        cfg.rules = rule.rawValue
-        cfg.defaultKomi = rule.recommendedKomi
-        kataKomiField.stringValue = String(format: "%.1f", rule.recommendedKomi)
-        Task { await store.settings.updateLocalKataGoConfig(cfg) }
-    }
-
-    @objc private func kataQuickFieldChanged() {
-        guard !isReloadingUI else { return }
-        var cfg = store.context.localKataGoConfig
-        let backends = KataGoComputeBackendMode.allCases
-        if kataBackendPopup.indexOfSelectedItem >= 0, kataBackendPopup.indexOfSelectedItem < backends.count {
-            cfg.computeBackend = backends[kataBackendPopup.indexOfSelectedItem]
+        var layers: PlayOverlayLayers = .none
+        if overlayCandidatesCheck.state == .on {
+            layers.insert(.localCandidates)
         }
-        cfg.useSingleEngineForPlay = (kataSingleEngineCheck.state == .on)
-        if let autoV = Int(kataAutoVisitsField.stringValue.trimmingCharacters(in: .whitespaces)) {
-            cfg.autoStepMaxVisits = max(10, min(5000, autoV))
+        if overlayLocalTerritoryCheck.state == .on {
+            layers.insert(.localTerritory)
         }
-        if let deepV = Int(kataDeepVisitsField.stringValue.trimmingCharacters(in: .whitespaces)) {
-            cfg.maxVisits = max(20, min(50000, deepV))
+        if overlayRemoteTerritoryCheck.state == .on {
+            layers.insert(.remoteTerritory)
         }
-        if let komi = Double(kataKomiField.stringValue.trimmingCharacters(in: .whitespaces)), komi >= -20, komi <= 50 {
-            cfg.defaultKomi = komi
-        }
-        let candIdx = kataCandidatesPopup.indexOfSelectedItem
-        if candIdx >= 0, candIdx < candidateOptions.count {
-            cfg.maxCandidateCount = candidateOptions[candIdx]
-        }
-        let pvIdx = kataPVLenPopup.indexOfSelectedItem
-        if pvIdx >= 0, pvIdx < pvLengthOptions.count {
-            cfg.pvMaxLength = pvLengthOptions[pvIdx]
-        }
-        if cfg.autoStepMaxVisits != store.context.localKataGoConfig.autoStepMaxVisits
-            || cfg.maxVisits != store.context.localKataGoConfig.maxVisits {
-            cfg.preset = .custom
-        }
-        Task { await store.settings.updateLocalKataGoConfig(cfg) }
+        store.play.setPlayOverlayLayers(layers)
     }
 
-    @objc private func kataAutoDetect() {
-        Task { await store.settings.autoDetectLocalKataGoConfig() }
-    }
-
-    @objc private func kataStopEngines() {
-        Task {
-            await store.settings.stopLocalKataGoEngines()
-            refreshKataGoRuntimeStatus()
-        }
-    }
-
-    @objc private func kataClearCache() {
-        Task { await store.settings.clearLocalKataGoEvalCache() }
-    }
-
-    @objc private func openAdvancedKataGo() {
-        onOpenDiagnosticsTab(3)
+    @objc private func openEngineCenterClicked() {
+        store.settings.openKataGoConfig()
     }
 
     // MARK: - Actions: Network, Logs & Data
@@ -1329,11 +1081,11 @@ final class SettingsWindowController: NSWindowController {
     }
 
     @objc private func openDiagnosticsClicked() {
-        onOpenDiagnosticsTab(0)
+        onOpenDiagnosticsTab(DiagnosticsTab.nodes.rawValue)
     }
 
     @objc private func openLogsTab() {
-        onOpenDiagnosticsTab(4)
+        onOpenDiagnosticsTab(DiagnosticsTab.logs.rawValue)
     }
 
     @objc private func revealConfigInFinder() {
