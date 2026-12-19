@@ -57,6 +57,12 @@ final class PlayStore {
     let context: AppContext
     // MARK: - Play & Watch Stage
     var playMode: PlayStageMode = .sandbox
+    var activeAutoAnalyzeScene: AutoAnalyzeScenes {
+        playMode == .spectating ? .spectate : .play
+    }
+    var isAutoAnalyzeEnabledForCurrentMode: Bool {
+        context.isAutoAnalyzeEnabled(forPlayMode: playMode)
+    }
     var sandboxEngine = GoBoardEngine(boardSize: 19)
     var sandboxSetupBlack: [GoBoardPoint] = []
     var sandboxMoves: [GoMove] = []
@@ -67,6 +73,8 @@ final class PlayStore {
     var isRunningSandboxLocalAnalysis: Bool = false
     var localGTPMode: LocalGTPOpponentMode = .off
     var isLocalGTPThinking: Bool = false
+    var lastOpponentStrategySummary: String = ""
+    private var localOpponentLowWinrateStreak: Int = 0
     private var inFlightLiveAction: LiveAction?
     var isSubmittingLiveMove: Bool { inFlightLiveAction != nil }
     var canResignLiveGame: Bool {
@@ -76,7 +84,7 @@ final class PlayStore {
     var canPlayLiveMove: Bool { canResignLiveGame && liveSnapshot?.isMyTurn == true }
     var submittingLiveMove: BoardStonePreview?
     private var liveMoveSubmissionID: UInt64 = 0
-    var playOverlaySource: PlayOverlaySource = .localCandidatesAndTerritory
+    var playOverlayLayers: PlayOverlayLayers = .defaultLayers
     var playMoveAnalyses: [Int: MoveStepAnalysis] = [:]
     var inspectedPlayTurn: Int?
     var isEvaluatingPlayRemote: Bool = false
@@ -125,8 +133,21 @@ final class PlayStore {
     private var playRemoteAnalysisTask: Task<Void, Never>?
     private var playLocalAnalysisTask: Task<Void, Never>?
     private var playPonderTask: Task<Void, Never>?
+    private struct CachedRoomAnalysisSnapshot {
+        var roomKey: GameRoomKey
+        var gameNo: Int64
+        var position: GoAnalysisPosition
+        var moveAnalyses: [Int: MoveStepAnalysis]
+        var lastAccessedAt: Date
+    }
+
+    private static let maxCachedRooms = 16
     private var playAnalysisGeneration: Int = 0
     private var lastAnalyzedLiveRoomKey: GameRoomKey?
+    private var lastAnalyzedLiveGameNo: Int64 = 0
+    private var lastAnalyzedLivePosition: GoAnalysisPosition?
+    private var roomAnalysisCache: [CachedRoomAnalysisSnapshot] = []
+    private var sandboxSavedMoveAnalyses: [Int: MoveStepAnalysis] = [:]
     private var lastObservedLiveRoomKey: GameRoomKey?
     private var lastObservedLivePhase: LiveGamePhase = .idle
     private var lastGameStartSoundRoomKey: GameRoomKey?
@@ -141,7 +162,7 @@ final class PlayStore {
     init(context: AppContext) {
         self.context = context
         let loaded = context.savedCredentials
-        self.playOverlaySource = PlayOverlaySource(rawValue: loaded.playOverlaySourceRaw) ?? .localCandidatesAndTerritory
+        self.playOverlayLayers = loaded.playOverlayLayers
         let initialBoardSize = [9, 13, 19].contains(loaded.defaultSandboxBoardSize) ? loaded.defaultSandboxBoardSize : 19
         let initialKataGo = context.localKataGoConfig
         var eng = GoBoardEngine(boardSize: initialBoardSize)
@@ -164,6 +185,7 @@ final class PlayStore {
     }
 
     func endOnlineSession() {
+        saveActivePlayAnalysisToCache()
         clearPendingLiveMoveSubmission()
         isAutoMatching = false
         pendingMatchConfirm = nil
@@ -181,7 +203,13 @@ final class PlayStore {
         challengeSelectedProbability = 0
         challengeSubscribedRoomKey = nil
         fieldSelectionBottomType = .none
+        roomAnalysisCache.removeAll()
+        lastAnalyzedLiveRoomKey = nil
+        lastAnalyzedLiveGameNo = 0
+        lastAnalyzedLivePosition = nil
         playMode = .sandbox
+        resetPlayAnalysisSession()
+        restoreSandboxAnalysisFromCache()
         liveStatusText = "已断开在线连接 · 可继续本地摆棋"
     }
 
@@ -211,6 +239,16 @@ final class PlayStore {
         for k in Array(playMoveAnalyses.keys) {
             playMoveAnalyses[k]?.local = nil
             playMoveAnalyses[k]?.localErrorNote = nil
+        }
+        for idx in roomAnalysisCache.indices {
+            for k in Array(roomAnalysisCache[idx].moveAnalyses.keys) {
+                roomAnalysisCache[idx].moveAnalyses[k]?.local = nil
+                roomAnalysisCache[idx].moveAnalyses[k]?.localErrorNote = nil
+            }
+        }
+        for k in Array(sandboxSavedMoveAnalyses.keys) {
+            sandboxSavedMoveAnalyses[k]?.local = nil
+            sandboxSavedMoveAnalyses[k]?.localErrorNote = nil
         }
         sandboxLocalAnalysis = nil
     }
@@ -296,6 +334,21 @@ final class PlayStore {
                 context.showToast("对手已重连")
                 context.notify(.liveGame)
             }
+
+        case .calculateAnswer(let ans):
+            liveStatusText = ans.accept ? "对手已同意点目" : "对手拒绝了点目请求"
+            context.showToast(ans.accept ? "对手已同意点目" : "对手拒绝了点目请求", isError: !ans.accept)
+            context.notify(.liveGame)
+
+        case .drawAnswer(let ans):
+            liveStatusText = ans.isAccepted ? "对手已同意和棋" : "对手拒绝了和棋请求"
+            context.showToast(ans.isAccepted ? "对手已同意和棋" : "对手拒绝了和棋请求", isError: !ans.isAccepted)
+            context.notify(.liveGame)
+
+        case .admitWinAnswer(let ans):
+            liveStatusText = ans.isAccepted ? "对手已同意申请胜负" : "对手拒绝了申请胜负"
+            context.showToast(ans.isAccepted ? "对手已同意申请胜负" : "对手拒绝了申请胜负", isError: !ans.isAccepted)
+            context.notify(.liveGame)
 
         case .continueGameResult(let res):
             liveStatusText = res.accept ? "对手已同意再来一局，准备开局…" : "对手拒绝了再来一局"
@@ -386,8 +439,10 @@ final class PlayStore {
 
                 let prevPhase = self.lastObservedLivePhase
                 self.lastObservedLivePhase = snap.phase
+                let prevMode = self.playMode
 
                 self.applyLiveSnapshot(snap)
+                let didEnterLiveRoom = didSwitchRoom || (prevMode == .sandbox && self.playMode != .sandbox)
                 if snap.phase == .playing {
                     if didSwitchRoom || prevPhase != .playing {
                         let alreadyPlayed = snap.roomKey.map { rk in
@@ -419,6 +474,9 @@ final class PlayStore {
                         context.sound?.playTurnChime()
                     }
                 }
+                if self.playMode != .sandbox {
+                    self.transitionLiveRoomAnalysisSessionIfNeeded(snapshot: snap)
+                }
                 guard self.playMode != .sandbox else {
                     self.context.notify(.liveGame)
                     continue
@@ -427,10 +485,6 @@ final class PlayStore {
                     self.spectate?.syncBroadcastRoomMoveCount(roomKey: rk, moveCount: snap.moves.count)
                 }
 
-                if let rk = snap.roomKey, rk != self.lastAnalyzedLiveRoomKey {
-                    self.lastAnalyzedLiveRoomKey = rk
-                    self.resetPlayAnalysisSession()
-                }
                 if self.context.remoteAnalysisEnabled, let roomJudge = snap.lastJudgment {
                     let turn = snap.moves.count
                     var entry = self.playMoveAnalyses[turn] ?? MoveStepAnalysis(
@@ -443,27 +497,40 @@ final class PlayStore {
                         self.playMoveAnalyses[turn] = entry
                     }
                 }
-                if snap.moves.count < prevMoveCount {
-                    // Rematch / new game started in the same room — clear previous game's analysis & curve.
-                    self.resetPlayAnalysisSession()
-                    self.playMoveAnalyses.removeAll()
-                    self.sandboxLocalAnalysis = nil
-                    self.sandboxJudgment = nil
-                    self.inspectedPlayTurn = nil
+                if !didEnterLiveRoom && snap.moves.count < prevMoveCount {
+                    if snap.moves.isEmpty {
+                        // Rematch / new game started in the same room — evict cached prior game and clear curve.
+                        if let rk = snap.roomKey {
+                            self.evictCachedRoomAnalysis(for: rk)
+                        }
+                        self.resetPlayAnalysisSession()
+                        self.lastAnalyzedLiveRoomKey = snap.roomKey
+                        self.lastAnalyzedLiveGameNo = snap.gameNo
+                        self.lastAnalyzedLivePosition = self.makeLiveAnalysisPosition(for: snap)
+                    } else {
+                        // Takeback (`悔棋`) or shorter branch: preserve matching contiguous prefix evaluations.
+                        self.prunePlayAnalysisAfterUndo(
+                            currentTurnCount: snap.moves.count,
+                            boardSize: snap.boardSize,
+                            moves: snap.moves
+                        )
+                        self.sandboxLocalAnalysis = self.playMoveAnalyses[snap.moves.count]?.local
+                        self.lastAnalyzedLivePosition = self.makeLiveAnalysisPosition(for: snap)
+                    }
                     self.cachedSpectateBoardKey = nil
                     self.cachedSpectateBoard = nil
                 }
-                if snap.moves.count != prevMoveCount || self.playMoveAnalyses[snap.moves.count] == nil {
-                    if snap.moves.count != prevMoveCount {
+                if didEnterLiveRoom || snap.moves.count != prevMoveCount || self.playMoveAnalyses[snap.moves.count] == nil {
+                    if snap.moves.count != prevMoveCount || didEnterLiveRoom {
                         // Invalidate previous-turn fallback overlays immediately so stale candidates
                         // for the opposite side never linger on the board after a new move arrives.
-                        self.sandboxLocalAnalysis = nil
+                        self.sandboxLocalAnalysis = self.playMoveAnalyses[snap.moves.count]?.local
                         self.sandboxJudgment = nil
                     }
                     if snap.moves.count > prevMoveCount, self.playMode != .spectating {
                         self.inspectedPlayTurn = nil
                     }
-                    if self.context.autoAnalyzeEveryMove {
+                    if self.isAutoAnalyzeEnabledForCurrentMode {
                         self.schedulePlayDualMoveAnalysis()
                     }
                 }
@@ -473,6 +540,7 @@ final class PlayStore {
     }
 
     func applyLiveSnapshot(_ snapshot: LiveGameSnapshot) {
+        let prevMode = playMode
         if isSubmittingLiveMove || pendingConfirmCoord != nil {
             let changedGame = liveSnapshot?.roomKey != snapshot.roomKey || liveSnapshot?.myColor != snapshot.myColor
             let changedTurn = !snapshot.isMyTurn || liveSnapshot?.moves.count != snapshot.moves.count ||
@@ -481,22 +549,68 @@ final class PlayStore {
                 clearPendingLiveMoveSubmission()
             }
         }
-        liveSnapshot = snapshot
-        switch snapshot.phase {
-        case .idle, .enteringBroadcast:
-            if playMode != .sandbox {
-                lastAnalyzedLiveRoomKey = nil
-                resetPlayAnalysisSession()
+
+        let targetMode: PlayStageMode = {
+            switch snapshot.phase {
+            case .idle, .enteringBroadcast:
+                return .sandbox
+            case .playing:
+                return .livePlaying
+            case .spectating:
+                return .spectating
+            case .ended:
+                return snapshot.isSpectatingSession ? .spectating : .livePlaying
+            @unknown default:
+                return playMode
             }
-            playMode = .sandbox
-        case .playing:
-            playMode = .livePlaying
-        case .spectating:
-            playMode = .spectating
-        case .ended:
-            playMode = snapshot.isSpectatingSession ? .spectating : .livePlaying
-        @unknown default:
-            break
+        }()
+
+        // Persist the outgoing room or sandbox analysis before switching mode/room.
+        if prevMode == .sandbox && targetMode != .sandbox {
+            if case .enteringBroadcast = liveSnapshot?.phase {
+                // Already transitioned through an intermediate `.enteringBroadcast` snapshot;
+                // keep the previously captured `sandboxSavedMoveAnalyses` intact.
+            } else {
+                saveSandboxAnalysisToCache()
+            }
+        } else if prevMode == .sandbox && targetMode == .sandbox {
+            if case .enteringBroadcast = snapshot.phase {
+                if case .enteringBroadcast = liveSnapshot?.phase {
+                    // Already captured sandbox state before entering broadcast.
+                } else {
+                    saveSandboxAnalysisToCache()
+                    resetPlayAnalysisSession()
+                }
+            } else if case .idle = snapshot.phase {
+                if case .enteringBroadcast = liveSnapshot?.phase {
+                    // Broadcast entry failed/cancelled before leaving `.enteringBroadcast` — restore sandbox.
+                    restoreSandboxAnalysisFromCache()
+                }
+            }
+        } else if prevMode != .sandbox && targetMode == .sandbox {
+            saveActiveRoomAnalysisToCache()
+        }
+
+        liveSnapshot = snapshot
+        playMode = targetMode
+
+        if targetMode == .sandbox {
+            if prevMode != .sandbox {
+                lastAnalyzedLiveRoomKey = nil
+                lastAnalyzedLiveGameNo = 0
+                lastAnalyzedLivePosition = nil
+                resetPlayAnalysisSession()
+                if case .idle = snapshot.phase {
+                    restoreSandboxAnalysisFromCache()
+                }
+            }
+        } else {
+            transitionLiveRoomAnalysisSessionIfNeeded(snapshot: snapshot)
+        }
+
+        if playMode != prevMode && !isAutoAnalyzeEnabledForCurrentMode {
+            cancelLocalAnalysis()
+            cancelRemoteAnalysis()
         }
     }
 
@@ -616,6 +730,11 @@ final class PlayStore {
                     onUpdate: { [weak self] partial in
                         Task { @MainActor [weak self] in
                             guard let self, self.isPonderingPlay, self.playAnalysisGeneration == generation else { return }
+                            if let existing = self.playMoveAnalyses[turn]?.local,
+                               !existing.isDuringSearch,
+                               existing.visits >= partial.visits {
+                                return
+                            }
                             var entry = self.playMoveAnalyses[turn] ?? MoveStepAnalysis(
                                 turnNumber: turn,
                                 boardSize: boardSize,
@@ -770,7 +889,7 @@ final class PlayStore {
             context.showToast(error.localizedDescription, isError: true)
             return
         }
-        if context.autoAnalyzeEveryMove {
+        if isAutoAnalyzeEnabledForCurrentMode {
             schedulePlayDualMoveAnalysis()
         }
         context.notify(.liveGame)
@@ -804,6 +923,7 @@ final class PlayStore {
         localGTPTask?.cancel()
         localGTPTask = nil
         isLocalGTPThinking = false
+        localOpponentLowWinrateStreak = 0
         // In human-vs-AI mode, if it is currently the human's turn and >= 2 moves exist, undo AI reply + human move together
         let undoCount: Int
         if let aiColor = localGTPMode.aiColor, sandboxNextColor != aiColor, sandboxMoves.count >= 2 {
@@ -832,7 +952,7 @@ final class PlayStore {
         liveStatusText = sandboxMoves.isEmpty
             ? "已悔棋至开局"
             : "已悔棋至第 \(sandboxMoves.count) 手"
-        if context.autoAnalyzeEveryMove {
+        if isAutoAnalyzeEnabledForCurrentMode {
             schedulePlayDualMoveAnalysis()
         }
         context.notify(.liveGame)
@@ -842,6 +962,8 @@ final class PlayStore {
         localGTPTask?.cancel()
         localGTPTask = nil
         isLocalGTPThinking = false
+        localOpponentLowWinrateStreak = 0
+        lastOpponentStrategySummary = ""
         let size = boardSize ?? sandboxEngine.boardSize
         let handicapPts = GoBoardEngine.standardHandicapPoints(
             boardSize: size,
@@ -858,11 +980,12 @@ final class PlayStore {
         sandboxLastMove = nil
         sandboxJudgment = nil
         sandboxLocalAnalysis = nil
+        sandboxSavedMoveAnalyses.removeAll()
         pendingConfirmCoord = nil
         resetPlayAnalysisSession()
         let hNote = handicapPts.isEmpty ? "" : "（让 \(handicapPts.count) 子 · 白先）"
         liveStatusText = "本地 \(size)×\(size) 棋盘已清空\(hNote)"
-        if context.autoAnalyzeEveryMove {
+        if isAutoAnalyzeEnabledForCurrentMode {
             schedulePlayDualMoveAnalysis()
         }
         context.notify(.liveGame)
@@ -873,6 +996,8 @@ final class PlayStore {
         localGTPTask?.cancel()
         localGTPTask = nil
         isLocalGTPThinking = false
+        localOpponentLowWinrateStreak = 0
+        lastOpponentStrategySummary = ""
         localGTPMode = mode
         if mode != .off && !context.localKataGoConfig.isReadyForAnalysis {
             context.showToast("未检测到本地 KataGo，请在工具栏/诊断台配置路径", isError: true)
@@ -880,14 +1005,51 @@ final class PlayStore {
             context.notify(.liveGame)
             return
         }
+        let personality = context.localKataGoConfig.opponentConfig.mode.shortBadgeName
         liveStatusText = mode == .off
             ? "已切换为双人自由摆棋"
-            : "已开启 \(mode.displayName)（离线 KataGo GTP，无需登录）"
+            : "已开启 \(mode.displayName)（\(personality)陪练 · 离线无需登录）"
         if mode != .off {
             context.sound?.playGameStart()
         }
         context.notify(.liveGame)
         triggerLocalGTPMoveIfNeeded()
+    }
+
+    func setLocalOpponentMode(_ mode: KataGoOpponentMode) {
+        var cfg = context.localKataGoConfig
+        guard cfg.opponentConfig.mode != mode else { return }
+        cfg.opponentConfig.mode = mode
+        context.localKataGoConfig = cfg
+        var creds = context.savedCredentials
+        creds.localKataGoConfig = cfg
+        context.savedCredentials = creds
+        context.savePreferences(creds)
+        lastOpponentStrategySummary = mode.displayName
+        context.showToast("AI 陪练性格已切换为：\(mode.displayName)")
+        context.notify(.settings)
+        context.notify(.liveGame)
+    }
+
+    private func applyAutoRankAdjustIfNeeded(humanWon: Bool) {
+        var cfg = context.localKataGoConfig
+        guard cfg.opponentConfig.enableAutoRankAdjust,
+              cfg.opponentConfig.mode == .calibratedRank else { return }
+        let oldLabel = cfg.opponentConfig.calibratedRankLabel
+        cfg.opponentConfig.calibratedRankNumeric = KataGoOpponentStrategy.adjustedRankAfterGame(
+            currentRankNumeric: cfg.opponentConfig.calibratedRankNumeric,
+            humanWon: humanWon
+        )
+        let newLabel = cfg.opponentConfig.calibratedRankLabel
+        context.localKataGoConfig = cfg
+        var creds = context.savedCredentials
+        creds.localKataGoConfig = cfg
+        context.savedCredentials = creds
+        context.savePreferences(creds)
+        if oldLabel != newLabel {
+            context.showToast("自适应棋力：陪练段位已从 \(oldLabel) 调整为 \(newLabel)")
+        }
+        context.notify(.settings)
     }
 
     func triggerLocalGTPMoveIfNeeded() {
@@ -903,33 +1065,60 @@ final class PlayStore {
         let size = sandboxEngine.boardSize
         let setupSnapshot = sandboxSetupBlack
         let movesSnapshot = sandboxMoves
-        let ruleSet = context.localKataGoConfig.ruleSet
-        let komi = context.localKataGoConfig.effectiveKomi(forHandicap: setupSnapshot.count)
-        let useSingleProcess = context.localKataGoConfig.useSingleEngineForPlay
+        let configSnapshot = context.localKataGoConfig
+        let ruleSet = configSnapshot.ruleSet
+        let komi = configSnapshot.effectiveKomi(forHandicap: setupSnapshot.count)
+        let useSingleProcess = configSnapshot.useSingleEngineForPlay
+        let streakSnapshot = localOpponentLowWinrateStreak
+        let positionSnapshot = GoAnalysisPosition(
+            boardSize: size,
+            rules: ruleSet,
+            komi: komi,
+            setupBlack: setupSnapshot,
+            moves: movesSnapshot
+        )
+
         isLocalGTPThinking = true
-        liveStatusText = "本地 KataGo (\(aiColor == .black ? "黑" : "白")\(useSingleProcess ? " · 单引擎" : " · GTP")) 思考中…"
+        let modeBadge = useSingleProcess ? configSnapshot.opponentConfig.mode.shortBadgeName : "GTP"
+        liveStatusText = "本地 KataGo (\(aiColor == .black ? "黑" : "白") · \(modeBadge)) 思考中…"
         context.notify(.liveGame)
 
         localGTPTask?.cancel()
         localGTPTask = Task { [weak self] in
             guard let self else { return }
+            let interactiveToken = await self.context.kataGoEngineHub.beginInteractiveWork()
+            defer {
+                let hub = self.context.kataGoEngineHub
+                Task { await hub.endInteractiveWork(interactiveToken) }
+            }
             do {
                 let point: GoBoardPoint?
                 let rawVertex: String
                 let preMoveAnalysis: LocalKataGoAnalysisResult?
+                var strategySummary = ""
+                var updatedStreak = streakSnapshot
+                let startedAt = Date()
 
                 if useSingleProcess {
-                    let reply = try await self.context.localKataGoAnalysis.selectMoveForPlay(
-                        boardSize: size,
-                        komi: komi,
-                        setupBlack: setupSnapshot,
-                        moves: movesSnapshot,
+                    let decision = try await KataGoOpponentStrategy.selectOpponentMove(
+                        using: self.context.localKataGoAnalysis,
+                        position: positionSnapshot,
                         for: aiColor,
-                        rules: ruleSet.rawValue
+                        config: configSnapshot,
+                        opponentConfig: configSnapshot.opponentConfig,
+                        lowWinrateStreak: streakSnapshot
                     )
-                    point = reply.point
-                    rawVertex = reply.rawVertex
-                    preMoveAnalysis = reply.analysis
+                    // Honor entropy-modulated natural think delay (subtracting elapsed compute time)
+                    let elapsed = Date().timeIntervalSince(startedAt)
+                    let remainingDelay = decision.recommendedDelaySeconds - elapsed
+                    if remainingDelay > 0.04 {
+                        try await Task.sleep(nanoseconds: UInt64(remainingDelay * 1_000_000_000))
+                    }
+                    point = decision.point
+                    rawVertex = decision.rawVertex
+                    preMoveAnalysis = decision.analysis
+                    strategySummary = decision.strategySummary
+                    updatedStreak = decision.updatedLowWinrateStreak
                 } else {
                     let reply = try await self.context.localKataGoGTP.generateMove(
                         boardSize: size,
@@ -949,6 +1138,11 @@ final class PlayStore {
                       self.sandboxNextColor == aiColor, self.sandboxMoves == movesSnapshot,
                       self.sandboxSetupBlack == setupSnapshot, self.sandboxEngine.boardSize == size else { return }
 
+                self.localOpponentLowWinrateStreak = updatedStreak
+                if !strategySummary.isEmpty {
+                    self.lastOpponentStrategySummary = strategySummary
+                }
+
                 // Store the pre-move analysis we already computed for single-process mode so Δ胜率 is instant
                 if let preMoveAnalysis {
                     let preTurn = movesSnapshot.count
@@ -965,9 +1159,12 @@ final class PlayStore {
                 }
 
                 if rawVertex.lowercased() == "resign" {
-                    self.liveStatusText = "本地 KataGo 投子认输！"
+                    self.liveStatusText = strategySummary.isEmpty
+                        ? "本地 KataGo 投子认输！"
+                        : "本地 KataGo 投子认输（\(strategySummary)）"
                     context.sound?.playTurnChime()
                     self.context.showToast("本地 KataGo 认输，恭喜获胜！")
+                    self.applyAutoRankAdjustIfNeeded(humanWon: true)
                     self.context.notify(.liveGame)
                     return
                 }
@@ -976,17 +1173,18 @@ final class PlayStore {
                     throw YehuGoError.invalidState("KataGo 返回无效落点 \(rawVertex)")
                 }
                 let move = try self.commitSandboxMove(at: point)
+                let noteSuffix = strategySummary.isEmpty ? "" : " · \(strategySummary)"
                 if !move.isPass {
-                    self.liveStatusText = "KataGo 落子 \(rawVertex)（第 \(move.index) 手）· 轮到你落子"
+                    self.liveStatusText = "KataGo 落子 \(rawVertex)（第 \(move.index) 手）\(noteSuffix)"
                 } else {
-                    self.liveStatusText = "KataGo 选择停一手 (PASS) · 轮到你落子"
+                    self.liveStatusText = "KataGo 选择停一手 (PASS)\(noteSuffix)"
                     context.sound?.playTurnChime()
                     // Two consecutive passes -> automatically offer final score counting!
                     if self.sandboxMoves.count >= 2 && self.sandboxMoves[self.sandboxMoves.count - 2].isPass {
                         Task { await self.computeSandboxFinalScore() }
                     }
                 }
-                if self.context.autoAnalyzeEveryMove {
+                if self.isAutoAnalyzeEnabledForCurrentMode {
                     self.schedulePlayDualMoveAnalysis()
                 }
                 self.context.notify(.liveGame)
@@ -1041,9 +1239,16 @@ final class PlayStore {
                 reportDuringSearchEvery: reportInterval > 0 ? reportInterval : nil,
                 priority: 10,
                 allowMoves: filters,
+                deduplicationKey: "play-deep-\(cacheKey)-\(targetVisits)",
+                supersedeGroup: "play.interactive",
                 onUpdate: { [weak self] partial in
                     Task { @MainActor [weak self] in
-                        guard let self, self.playAnalysisGeneration == generation else { return }
+                        guard let self, self.isRunningSandboxLocalAnalysis, self.playAnalysisGeneration == generation else { return }
+                        if let existing = self.playMoveAnalyses[turn]?.local,
+                           !existing.isDuringSearch,
+                           existing.visits >= partial.visits {
+                            return
+                        }
                         var entry = self.playMoveAnalyses[turn] ?? MoveStepAnalysis(
                             turnNumber: turn,
                             boardSize: boardSize,
@@ -1076,7 +1281,7 @@ final class PlayStore {
             if context.diskAnalysisCacheEnabled {
                 await LocalKataGoAnalysisCache.shared.store(key: cacheKey, result: res)
             }
-            if context.autoAnalyzeEveryMove && context.localAnalysisEnabled {
+            if isAutoAnalyzeEnabledForCurrentMode && context.localAnalysisEnabled {
                 schedulePlayDualMoveAnalysis()
             }
         } catch is CancellationError {
@@ -1130,7 +1335,9 @@ final class PlayStore {
                 playMoveAnalyses[turn] = entry
             }
             liveStatusText = resp.summaryText
-            schedulePlayDualMoveAnalysis()
+            if isAutoAnalyzeEnabledForCurrentMode {
+                schedulePlayDualMoveAnalysis()
+            }
             context.notify(.liveGame)
         } catch {
             context.showToast("远端局势分析失败：\(error.localizedDescription)", isError: true)
@@ -1435,13 +1642,17 @@ final class PlayStore {
     }
 
     func leaveActiveRoomBackToSandbox() async {
+        saveActiveRoomAnalysisToCache()
         clearPendingLiveMoveSubmission()
         await spectate?.leaveActiveRoom()
         lastAnalyzedLiveRoomKey = nil
+        lastAnalyzedLiveGameNo = 0
+        lastAnalyzedLivePosition = nil
         await liveSession?.reset()
         playMode = .sandbox
         resetPlayAnalysisSession()
-        if context.autoAnalyzeEveryMove {
+        restoreSandboxAnalysisFromCache()
+        if isAutoAnalyzeEnabledForCurrentMode {
             schedulePlayDualMoveAnalysis()
         }
         liveStatusText = "已返回本地棋盘"
@@ -1868,11 +2079,27 @@ final class PlayStore {
         return summary.evaluatedTurnCount > 0 ? summary : nil
     }
 
-    func setPlayOverlaySource(_ source: PlayOverlaySource) {
-        playOverlaySource = source
-        context.savedCredentials.playOverlaySourceRaw = source.rawValue
-        DemoCredentialStore.save(context.savedCredentials)
-        context.notify(.liveGame, .settings)
+    func setPlayOverlayLayers(_ layers: PlayOverlayLayers) {
+        let normalized = layers.intersection(.all)
+        guard playOverlayLayers != normalized else { return }
+        playOverlayLayers = normalized
+        context.savedCredentials.playOverlayLayers = normalized
+        context.savePreferences(context.savedCredentials)
+        context.notify(.liveGame, .archive, .settings)
+    }
+
+    func setPlayOverlayLayer(_ layer: PlayOverlayLayers, enabled: Bool) {
+        var updated = playOverlayLayers
+        if enabled {
+            updated.insert(layer)
+        } else {
+            updated.remove(layer)
+        }
+        setPlayOverlayLayers(updated)
+    }
+
+    func togglePlayOverlayLayer(_ layer: PlayOverlayLayers) {
+        setPlayOverlayLayer(layer, enabled: !playOverlayLayers.contains(layer))
     }
 
     struct SpectateDisplayBoard {
@@ -1915,13 +2142,15 @@ final class PlayStore {
         // schedule a short-debounced dual analysis prioritizing the inspected turn.
         let target = effectiveDisplayedPlayTurn
         let needsLocal = context.localAnalysisEnabled && context.localKataGoConfig.isReadyForAnalysis && (
-            playMoveAnalyses[target]?.local == nil || (target > 0 && playMoveAnalyses[target - 1]?.local == nil)
+            playMoveAnalyses[target]?.local == nil
+            || playMoveAnalyses[target]?.local?.isDuringSearch == true
+            || (target > 0 && (playMoveAnalyses[target - 1]?.local == nil || playMoveAnalyses[target - 1]?.local?.isDuringSearch == true))
         )
         let needsRemote = context.remoteAnalysisEnabled && (
             (playMoveAnalyses[target]?.remote == nil && playMoveAnalyses[target]?.remoteErrorNote == nil)
             || (target > 0 && playMoveAnalyses[target - 1]?.remote == nil && playMoveAnalyses[target - 1]?.remoteErrorNote == nil)
         )
-        if context.autoAnalyzeEveryMove && (needsLocal || needsRemote) {
+        if isAutoAnalyzeEnabledForCurrentMode && (needsLocal || needsRemote) {
             inspectAnalysisDebounceTask?.cancel()
             inspectAnalysisDebounceTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 140_000_000)
@@ -2124,6 +2353,225 @@ final class PlayStore {
             }
     }
 
+    func clearAllCachedRoomAnalyses() {
+        roomAnalysisCache.removeAll()
+        sandboxSavedMoveAnalyses.removeAll()
+    }
+
+    /// Saves whichever analysis map is currently active (either a live/spectated room or the local sandbox).
+    private func saveActivePlayAnalysisToCache() {
+        if playMode == .sandbox {
+            saveSandboxAnalysisToCache()
+        } else {
+            saveActiveRoomAnalysisToCache()
+        }
+    }
+
+    private func saveSandboxAnalysisToCache() {
+        let evaluated = playMoveAnalyses.filter { _, step in
+            (step.local != nil && step.local?.isDuringSearch != true) || step.remote != nil
+        }
+        sandboxSavedMoveAnalyses = evaluated
+    }
+
+    private func restoreSandboxAnalysisFromCache() {
+        guard !sandboxSavedMoveAnalyses.isEmpty else { return }
+        playMoveAnalyses = sandboxSavedMoveAnalyses
+        prunePlayAnalysisAfterUndo(
+            currentTurnCount: sandboxMoves.count,
+            boardSize: sandboxEngine.boardSize,
+            moves: sandboxMoves
+        )
+        sandboxLocalAnalysis = playMoveAnalyses[sandboxMoves.count]?.local
+    }
+
+    private func mergedRoomKey(_ a: GameRoomKey, _ b: GameRoomKey) -> GameRoomKey {
+        GameRoomKey(
+            serverType: a.serverType != 0 ? a.serverType : b.serverType,
+            serverID: a.serverID != 0 ? a.serverID : b.serverID,
+            roomID: a.roomID != 0 ? a.roomID : b.roomID,
+            createTime: a.createTime != 0 ? a.createTime : b.createTime
+        )
+    }
+
+    private func makeLiveAnalysisPosition(for snapshot: LiveGameSnapshot) -> GoAnalysisPosition {
+        let config = context.localKataGoConfig
+        return GoAnalysisPosition(snapshot: snapshot, fallbackRules: config.ruleSet, fallbackKomi: config.defaultKomi)
+    }
+
+    private static func hasMatchingRulesAndSetup(_ lhs: GoAnalysisPosition, _ rhs: GoAnalysisPosition) -> Bool {
+        lhs.boardSize == rhs.boardSize
+            && lhs.rules == rhs.rules
+            && abs(lhs.komi - rhs.komi) < 0.01
+            && lhs.setupBlack == rhs.setupBlack
+            && lhs.setupWhite == rhs.setupWhite
+            && lhs.initialPlayer == rhs.initialPlayer
+    }
+
+    private static func commonMovePrefixCount(_ lhs: [GoMove], _ rhs: [GoMove]) -> Int {
+        let limit = min(lhs.count, rhs.count)
+        var prefix = 0
+        while prefix < limit && lhs[prefix] == rhs[prefix] {
+            prefix += 1
+        }
+        return prefix
+    }
+
+    func evictCachedRoomAnalysis(for roomKey: GameRoomKey) {
+        roomAnalysisCache.removeAll { $0.roomKey.matches(roomKey) }
+    }
+
+    private func saveActiveRoomAnalysisToCache() {
+        guard let rk = lastAnalyzedLiveRoomKey, rk.isValid,
+              let position = lastAnalyzedLivePosition else { return }
+        // Only persist settled evaluations (drop empty stubs and interrupted partial searches so returning
+        // to the room cleanly finishes any partial turn while keeping all completed local + remote results).
+        var settled: [Int: MoveStepAnalysis] = [:]
+        for (turn, var step) in playMoveAnalyses {
+            guard turn >= 0, turn <= position.moves.count else { continue }
+            if step.local?.isDuringSearch == true {
+                step.local = nil
+            }
+            if step.local != nil || step.remote != nil {
+                settled[turn] = step
+            }
+        }
+        guard !settled.isEmpty else { return }
+
+        if let idx = roomAnalysisCache.firstIndex(where: { $0.roomKey.matches(rk) }) {
+            let existing = roomAnalysisCache[idx]
+            let sameGameNo = (existing.gameNo == 0 || lastAnalyzedLiveGameNo == 0 || existing.gameNo == lastAnalyzedLiveGameNo)
+            let sameSetup = Self.hasMatchingRulesAndSetup(existing.position, position)
+            let commonPrefix = Self.commonMovePrefixCount(existing.position.moves, position.moves)
+            let firstMoveDiverged = !existing.position.moves.isEmpty && !position.moves.isEmpty && commonPrefix == 0
+            if sameGameNo && sameSetup && !firstMoveDiverged {
+                // Keep only existing turns within the verified contiguous prefix, then merge the newly settled turns.
+                var merged = existing.moveAnalyses.filter { $0.key <= commonPrefix }
+                for (turn, step) in settled {
+                    if var prev = merged[turn], prev.move == step.move, prev.boardSize == step.boardSize {
+                        if let loc = step.local { prev.local = loc; prev.localErrorNote = nil }
+                        if let rem = step.remote { prev.remote = rem; prev.remoteErrorNote = nil }
+                        merged[turn] = prev
+                    } else {
+                        merged[turn] = step
+                    }
+                }
+                roomAnalysisCache[idx].roomKey = mergedRoomKey(existing.roomKey, rk)
+                if lastAnalyzedLiveGameNo != 0 {
+                    roomAnalysisCache[idx].gameNo = lastAnalyzedLiveGameNo
+                }
+                roomAnalysisCache[idx].position = position
+                roomAnalysisCache[idx].moveAnalyses = merged
+                roomAnalysisCache[idx].lastAccessedAt = Date()
+                return
+            } else {
+                roomAnalysisCache.remove(at: idx)
+            }
+        }
+
+        if roomAnalysisCache.count >= Self.maxCachedRooms,
+           let oldestIdx = roomAnalysisCache.enumerated().min(by: { $0.element.lastAccessedAt < $1.element.lastAccessedAt })?.offset {
+            roomAnalysisCache.remove(at: oldestIdx)
+        }
+        roomAnalysisCache.append(
+            CachedRoomAnalysisSnapshot(
+                roomKey: rk,
+                gameNo: lastAnalyzedLiveGameNo,
+                position: position,
+                moveAnalyses: settled,
+                lastAccessedAt: Date()
+            )
+        )
+    }
+
+    private func restoreCachedRoomAnalysisIfMatching(for snapshot: LiveGameSnapshot, position incoming: GoAnalysisPosition) {
+        guard let rk = snapshot.roomKey, rk.isValid,
+              let idx = roomAnalysisCache.firstIndex(where: { $0.roomKey.matches(rk) }) else {
+            return
+        }
+        let cached = roomAnalysisCache[idx]
+        // Reject stale cache if a new game (`gameNo`) started in the same room slot or board/rules/komi/handicap changed.
+        if cached.gameNo != 0 && snapshot.gameNo != 0 && cached.gameNo != snapshot.gameNo {
+            roomAnalysisCache.remove(at: idx)
+            return
+        }
+        if !Self.hasMatchingRulesAndSetup(cached.position, incoming) {
+            roomAnalysisCache.remove(at: idx)
+            return
+        }
+
+        let commonPrefix = Self.commonMovePrefixCount(cached.position.moves, incoming.moves)
+        if !cached.position.moves.isEmpty && !incoming.moves.isEmpty && commonPrefix == 0 {
+            // Move 1 diverged even though `gameNo` was omitted (`0`) — treat as a new game and discard stale cache.
+            roomAnalysisCache.remove(at: idx)
+            return
+        }
+
+        roomAnalysisCache[idx].lastAccessedAt = Date()
+        roomAnalysisCache[idx].roomKey = mergedRoomKey(cached.roomKey, rk)
+        if snapshot.gameNo != 0 {
+            roomAnalysisCache[idx].gameNo = snapshot.gameNo
+        }
+
+        var restored: [Int: MoveStepAnalysis] = [:]
+        let moves = incoming.moves
+        for (turn, step) in cached.moveAnalyses {
+            guard turn >= 0, turn <= commonPrefix else { continue }
+            if turn == 0 {
+                if step.boardSize == incoming.boardSize {
+                    restored[0] = step
+                }
+            } else if step.boardSize == incoming.boardSize && step.move == moves[turn - 1] {
+                restored[turn] = step
+            }
+        }
+        playMoveAnalyses = restored
+        sandboxLocalAnalysis = restored[moves.count]?.local
+    }
+
+    /// Detects room or game transitions, persists the outgoing room's completed analyses into the LRU cache,
+    /// resets transient tasks, and restores any verified cached history for the incoming room.
+    private func transitionLiveRoomAnalysisSessionIfNeeded(snapshot: LiveGameSnapshot) {
+        guard let rk = snapshot.roomKey, rk.isValid else { return }
+        let incomingPosition = makeLiveAnalysisPosition(for: snapshot)
+        let sameRoom = lastAnalyzedLiveRoomKey?.matches(rk) == true
+        var sameGame = !sameRoom
+            || lastAnalyzedLiveGameNo == 0
+            || snapshot.gameNo == 0
+            || lastAnalyzedLiveGameNo == snapshot.gameNo
+        if sameRoom && sameGame, let prevPos = lastAnalyzedLivePosition {
+            if !Self.hasMatchingRulesAndSetup(prevPos, incomingPosition) {
+                sameGame = false
+            } else if !prevPos.moves.isEmpty && !incomingPosition.moves.isEmpty
+                        && Self.commonMovePrefixCount(prevPos.moves, incomingPosition.moves) == 0 {
+                sameGame = false
+            }
+        }
+        if sameRoom && sameGame {
+            lastAnalyzedLiveRoomKey = mergedRoomKey(lastAnalyzedLiveRoomKey ?? rk, rk)
+            if snapshot.gameNo != 0 {
+                lastAnalyzedLiveGameNo = snapshot.gameNo
+            }
+            lastAnalyzedLivePosition = incomingPosition
+            return
+        }
+
+        // Save outgoing room before resetting
+        if sameRoom && !sameGame {
+            evictCachedRoomAnalysis(for: rk)
+        } else {
+            saveActiveRoomAnalysisToCache()
+        }
+
+        resetPlayAnalysisSession()
+        cachedSpectateBoardKey = nil
+        cachedSpectateBoard = nil
+        lastAnalyzedLiveRoomKey = rk
+        lastAnalyzedLiveGameNo = snapshot.gameNo
+        lastAnalyzedLivePosition = incomingPosition
+        restoreCachedRoomAnalysisIfMatching(for: snapshot, position: incomingPosition)
+    }
+
     func resetPlayAnalysisSession() {
         playAnalysisGeneration &+= 1
         playRemoteAnalysisTask?.cancel()
@@ -2147,23 +2595,72 @@ final class PlayStore {
     }
 
     func prunePlayAnalysisAfterUndo(currentTurnCount: Int, boardSize: Int, moves: [GoMove]) {
-        for key in Array(playMoveAnalyses.keys) where key > currentTurnCount {
-            playMoveAnalyses.removeValue(forKey: key)
+        if let zero = playMoveAnalyses[0], zero.boardSize != boardSize {
+            playMoveAnalyses.removeAll()
+            return
         }
+        var firstDivergingTurn: Int?
         if currentTurnCount > 0 {
             for t in 1...currentTurnCount {
                 if let existing = playMoveAnalyses[t],
                    (existing.boardSize != boardSize || existing.move != moves[t - 1]) {
-                    playMoveAnalyses.removeValue(forKey: t)
+                    firstDivergingTurn = t
+                    break
                 }
             }
         }
-        if let zero = playMoveAnalyses[0], zero.boardSize != boardSize {
-            playMoveAnalyses.removeValue(forKey: 0)
+        let keepThrough = firstDivergingTurn.map { $0 - 1 } ?? currentTurnCount
+        for key in Array(playMoveAnalyses.keys) where key > keepThrough {
+            playMoveAnalyses.removeValue(forKey: key)
         }
     }
 
     /// Evaluates missing turns in the active Play/Spectate/Sandbox game using BOTH
+    /// Builds the prioritized turn queue for live / spectate analysis:
+    /// 1. Currently displayed turn (`focusTurn`) and `focusTurn - 1` so board overlays & move Δ appear immediately,
+    /// 2. Latest live turn (`totalTurns`) and `totalTurns - 1`,
+    /// 3. Remaining unanalyzed historical turns in **forward chronological order** (`earliest ... totalTurns`)
+    ///    so KataGo reuses forward MCTS subtree / NN eval cache, move deltas (`t - 1` -> `t`) resolve on the first pass,
+    ///    and the winrate curve grows naturally from opening to live edge.
+    static func prioritizedAnalysisTurnQueue(
+        totalTurns: Int,
+        focusTurn: Int,
+        backfillWindow: Int?,
+        existing: [Int: MoveStepAnalysis],
+        needsAnalysis: (MoveStepAnalysis?) -> Bool
+    ) -> [Int] {
+        guard totalTurns >= 0 else { return [] }
+        let clampedFocus = max(0, min(totalTurns, focusTurn))
+        var queue: [Int] = []
+        var seen = Set<Int>()
+
+        func enqueueIfNeeded(_ t: Int) {
+            guard t >= 0, t <= totalTurns, seen.insert(t).inserted, needsAnalysis(existing[t]) else { return }
+            queue.append(t)
+        }
+
+        enqueueIfNeeded(clampedFocus)
+        if clampedFocus > 0 { enqueueIfNeeded(clampedFocus - 1) }
+        enqueueIfNeeded(totalTurns)
+        if totalTurns > 0 { enqueueIfNeeded(totalTurns - 1) }
+
+        if let window = backfillWindow {
+            guard window > 0 else { return queue }
+            let earliest = max(0, totalTurns - window)
+            if earliest <= totalTurns {
+                for t in earliest...totalTurns {
+                    enqueueIfNeeded(t)
+                }
+            }
+        } else {
+            for t in 0...totalTurns {
+                enqueueIfNeeded(t)
+            }
+        }
+        return queue
+    }
+
+    /// Evaluates the current game moves using BOTH
     /// Remote Cloud (`PositionalJudgement`) and Local KataGo (`analyzePosition`),
     /// guaranteeing every played move has an actual before/after change (`Δ胜率` & `Δ目差`).
     func schedulePlayDualMoveAnalysis(forceCurrent: Bool = false) {
@@ -2183,49 +2680,41 @@ final class PlayStore {
             }
         }
         if forceCurrent {
+            let focus = max(0, min(totalTurns, effectiveDisplayedPlayTurn))
+            playMoveAnalyses[focus]?.local = nil
+            playMoveAnalyses[focus]?.remote = nil
             playMoveAnalyses[totalTurns]?.local = nil
             playMoveAnalyses[totalTurns]?.remote = nil
         }
 
-        let focusTurn = max(0, min(totalTurns, effectiveDisplayedPlayTurn))
-
-        // Priority order:
-        // 1. Currently inspected turn (`focusTurn`) and `focusTurn - 1` (for exact Δ when reviewing older moves),
-        // 2. Latest live turn (`totalTurns`) and `totalTurns - 1`,
-        // 3. Remaining unanalyzed historical turns working backwards from `focusTurn` / `totalTurns` down to earliest.
-        func buildTurnQueue(backfillWindow: Int?, predicate: (MoveStepAnalysis?) -> Bool) -> [Int] {
-            var queue: [Int] = []
-            var seen = Set<Int>()
-            func enqueueIfNeeded(_ t: Int) {
-                guard t >= 0, t <= totalTurns, seen.insert(t).inserted, predicate(playMoveAnalyses[t]) else { return }
-                queue.append(t)
-            }
-
-            enqueueIfNeeded(focusTurn)
-            if focusTurn > 0 { enqueueIfNeeded(focusTurn - 1) }
-            enqueueIfNeeded(totalTurns)
-            if totalTurns > 0 { enqueueIfNeeded(totalTurns - 1) }
-
-            let earliest = backfillWindow.map { max(0, totalTurns - $0) } ?? 0
-            if focusTurn > earliest {
-                for t in stride(from: focusTurn - 1, through: earliest, by: -1) {
-                    enqueueIfNeeded(t)
-                }
-            }
-            if totalTurns >= earliest {
-                for t in stride(from: totalTurns, through: earliest, by: -1) {
-                    enqueueIfNeeded(t)
-                }
-            }
-            return queue
+        let autoEnabled = isAutoAnalyzeEnabledForCurrentMode
+        guard autoEnabled || forceCurrent else {
+            cancelLocalAnalysis()
+            cancelRemoteAnalysis()
+            return
         }
 
+        let focusTurn = max(0, min(totalTurns, effectiveDisplayedPlayTurn))
         let generation = playAnalysisGeneration
         let line = playPosition
-        // Local KataGo backfills ALL historical turns (down to move 0) in priority order;
-        // Remote cloud prioritizes the inspected turn + recent window to avoid flooding the server.
-        let localTurns = buildTurnQueue(backfillWindow: nil) { $0?.local == nil }
-        let remoteTurns = buildTurnQueue(backfillWindow: 16) { $0?.remote == nil && $0?.remoteErrorNote == nil }
+        // Local KataGo prioritizes the currently displayed/live turn first, then backfills ALL historical turns
+        // forward from move 0 (`0 -> 1 -> 2 ...`) when auto-analyze is enabled (including any turn interrupted
+        // mid-search); manual single refresh when auto-analyze is off evaluates only the focused turn & predecessor.
+        // Remote cloud prioritizes the inspected turn + recent window forward to avoid flooding the server.
+        let localBackfill: Int? = autoEnabled ? nil : 0
+        let remoteBackfill: Int? = autoEnabled ? 16 : 0
+        let localTurns = Self.prioritizedAnalysisTurnQueue(
+            totalTurns: totalTurns,
+            focusTurn: focusTurn,
+            backfillWindow: localBackfill,
+            existing: playMoveAnalyses
+        ) { $0?.local == nil || $0?.local?.isDuringSearch == true }
+        let remoteTurns = Self.prioritizedAnalysisTurnQueue(
+            totalTurns: totalTurns,
+            focusTurn: focusTurn,
+            backfillWindow: remoteBackfill,
+            existing: playMoveAnalyses
+        ) { $0?.remote == nil && $0?.remoteErrorNote == nil }
 
         // 1. Local KataGo Worker (persistent Metal/ANE/CPU engine, pipelined per turn with disk cache + streaming)
         playLocalAnalysisTask?.cancel()
@@ -2280,6 +2769,11 @@ final class PlayStore {
                         updateHandler = { [weak self] partial in
                             Task { @MainActor [weak self] in
                                 guard let self, self.playAnalysisGeneration == generation else { return }
+                                if let existing = self.playMoveAnalyses[turn]?.local,
+                                   !existing.isDuringSearch,
+                                   existing.visits >= partial.visits {
+                                    return
+                                }
                                 var entry = self.playMoveAnalyses[turn] ?? MoveStepAnalysis(
                                     turnNumber: turn,
                                     boardSize: boardSize,
@@ -2303,6 +2797,8 @@ final class PlayStore {
                             reportDuringSearchEvery: (isCurrentTurn && reportInterval > 0) ? reportInterval : nil,
                             priority: isCurrentTurn ? 10 : 1,
                             allowMoves: filters,
+                            deduplicationKey: isCurrentTurn ? "play-step-\(cacheKey)-\(liveVisits)" : nil,
+                            supersedeGroup: isCurrentTurn ? "play.interactive" : nil,
                             onUpdate: updateHandler
                         )
                         guard !Task.isCancelled, self.playAnalysisGeneration == generation else { return }

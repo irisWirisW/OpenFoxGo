@@ -36,22 +36,6 @@ enum LocalGTPOpponentMode: Int, CaseIterable {
     }
 }
 
-enum PlayOverlaySource: Int, CaseIterable {
-    case localCandidatesAndTerritory = 0
-    case localTerritoryOnly = 1
-    case remoteTerritoryOnly = 2
-    case none = 3
-
-    var displayName: String {
-        switch self {
-        case .localCandidatesAndTerritory: return "叠加：本地选点 + 领地"
-        case .localTerritoryOnly: return "叠加：仅本地领地"
-        case .remoteTerritoryOnly: return "叠加：远端云领地"
-        case .none: return "叠加：隐藏 AI 标记"
-        }
-    }
-}
-
 /// Rectangular board region used to restrict KataGo analysis (`allowMoves`) to a local area or corner fight.
 struct AnalysisRegionRect: Equatable, Hashable, Sendable {
     var minX: Int
@@ -100,6 +84,9 @@ final class AppStore {
     let play: PlayStore
     let spectate: SpectateStore
     let archive: ArchiveStore
+    let rooms: RoomManagerStore
+    let reviewQueue: BackgroundReviewQueueStore
+    let mistakeDrills: MistakeDrillStore
     let settings: SettingsStore
     let community: CommunityStore
     let account: AccountStore
@@ -127,6 +114,33 @@ final class AppStore {
         spectate = SpectateStore(context: context, play: play)
         play.spectate = spectate
         archive = ArchiveStore(context: context)
+        rooms = RoomManagerStore(context: context, play: play, spectate: spectate, archive: archive)
+        archive.onReviewBoardWillReplace = { [weak rooms] in
+            rooms?.prepareForExternalReviewImport()
+        }
+        archive.onReviewGameOpened = { [weak rooms] title, forceNew in
+            _ = rooms?.openReviewRoomForCurrentArchive(preferredTitle: title, forceNewTab: forceNew)
+        }
+        reviewQueue = BackgroundReviewQueueStore(context: context)
+        mistakeDrills = MistakeDrillStore(context: context)
+        reviewQueue.onGameReviewed = { [weak mistakeDrills] sgf, gameKey, title, position, analyses in
+            mistakeDrills?.importFromReview(
+                sgf: sgf,
+                gameKey: gameKey,
+                gameTitle: title,
+                position: position,
+                mainlineAnalyses: analyses
+            )
+        }
+        archive.onFullGameScanCompleted = { [weak mistakeDrills] sgf, gameKey, title, position, analyses in
+            mistakeDrills?.importFromReview(
+                sgf: sgf,
+                gameKey: gameKey,
+                gameTitle: title,
+                position: position,
+                mainlineAnalyses: analyses
+            )
+        }
         settings = SettingsStore(context: context, play: play, archive: archive)
         community = CommunityStore(context: context)
         account = AccountStore(context: context)
@@ -149,19 +163,13 @@ final class AppStore {
 
     func bootstrapOnLaunch() {
         let revision = sessionRevision
-        play.schedulePlayDualMoveAnalysis()
         settings.discoverKataGoIfNeeded()
         updates.scheduleLaunchCheckIfNeeded()
-        Task {
-            // Silently load public Go content in parallel so the app immediately feels alive
-            async let chess: Void = archive.loadChessBooks(category: .highDanLive)
-            async let rank: Void = community.loadLeaderboard()
-            async let news: Void = community.loadNews()
-            _ = await (chess, rank, news)
-
-            // Auto-reconnect if saved & enabled
-            if revision == sessionRevision, context.savedCredentials.autoLoginOnLaunch {
-                await attemptAutoLoginOnLaunch()
+        Task { [weak self] in
+            guard let self else { return }
+            // Auto-reconnect if saved & enabled so the unified Go Hall immediately populates live games, online users & lobby chat
+            if revision == self.sessionRevision, self.context.savedCredentials.autoLoginOnLaunch {
+                await self.attemptAutoLoginOnLaunch()
             }
         }
     }
@@ -409,6 +417,7 @@ final class AppStore {
         await play.unsubscribeChallengeList()
         await play.tearDownLiveSession()
         await context.sdk.pcChat.disconnect(sendLogout: true)
+        await context.sdk.legacyTransit.disconnect()
         await context.sdk.sessionClient.disconnect()
         context.fgwStatus = nil
         context.currentLogin = nil
@@ -420,6 +429,9 @@ final class AppStore {
         spectate.endOnlineSession()
         community.endOnlineSession()
         account.endOnlineSession()
+        rooms.endOnlineSession()
+        reviewQueue.reloadForCurrentAccount(autoStart: false)
+        mistakeDrills.reloadForCurrentAccount()
         context.refreshedTokenOverride = nil
         if observing { startObservers() }
         isDisconnecting = false
@@ -458,8 +470,11 @@ final class AppStore {
         context.showToast("欢迎回来，\(context.myNickname)")
         saveLogin(uid: context.myUID, nickname: httpLogin.username ?? "", token: httpLogin.resolvedSessionToken, preferences: preferences)
         startSessionMaintenanceLoop()
+        reviewQueue.reloadForCurrentAccount(autoStart: true)
+        mistakeDrills.reloadForCurrentAccount()
+        archive.refreshHumanSLRankTrend()
         await play.attachLiveGameSession()
-        context.notify(.auth, .liveGame, .diagnostics)
+        context.notify(.auth, .liveGame, .diagnostics, .archive)
 
         // Warm up post-login live data in background
         Task {
@@ -470,21 +485,28 @@ final class AppStore {
     private func postLoginSync() async {
         let revision = sessionRevision
         guard context.isConnectedFGW, !isDisconnecting else { return }
-        // Only run essential startup checks sequentially after FGW login.
-        // Secondary panels (account/VIP, tasks/notices, follow/private-chat, field online counts & AI quota)
-        // are loaded lazily when the user opens those views so login doesn't burst 10+ RPCs at once.
         let lock = try? await context.sdk.matchmaking.queryActiveGameLock()
         guard revision == sessionRevision, context.isConnectedFGW else { return }
         if let roomKey = lock?.activeRoomKey {
             play.pendingActiveGameLock = roomKey
             context.appendLog("检测到进行中的对局 roomID=\(roomKey.roomID)，等待用户确认重连")
-            context.showToast("检测到未完成对局 #\(roomKey.roomID)，可点击棋盘上方横幅一键重连")
+            context.showToast("检测到未完成对局 #\(roomKey.roomID)，可在大厅顶部横幅一键重连返回房间")
             context.notify(.liveGame)
         }
 
         _ = try? await context.sdk.social.reportOnlineState(.online)
         guard revision == sessionRevision, context.isConnectedFGW else { return }
-        await spectate.loadBroadcastRooms(filter: spectate.broadcastFilter)
+
+        // Synchronize the 3 live pillars of the unified Go Hall in parallel:
+        // 1. 当前对局 (live broadcast rooms + match field counts)
+        // 2. 大厅在线人员 (lobby online users subscription + 25s heartbeat)
+        // 3. 大厅聊天界面 (PC Chat room 0 public hall + follow/private chat unreads)
+        async let roomsTask: Void = spectate.loadBroadcastRooms(filter: spectate.broadcastFilter)
+        async let lobbyUsersTask: Void = community.subscribeLobbyOnlineUsers(lobbyID: 1)
+        async let lobbyChatTask: Void = spectate.connectLobbyChatIfNeeded()
+        async let fieldsTask: Void = play.refreshFieldOnlineCountsIfNeeded()
+        async let followsTask: Void = community.refreshFollowListIfNeeded()
+        _ = await (roomsTask, lobbyUsersTask, lobbyChatTask, fieldsTask, followsTask)
     }
 
     /// Periodically refreshes UI RTT status from `FGWSessionClient` (without sending duplicate heartbeats)
@@ -691,18 +713,21 @@ final class AppStore {
         switch event {
         case .autoInviteConfirm, .autoInviteTimeout, .autoInviteCancelled, .invitePlayerCancelled,
              .invitePlayerResult, .gameRuleConfirm, .autoInviteMakeRule, .clientTypeChanged, .undoExecuted,
-             .opponentOffline, .opponentReconnect, .continueGameResult, .roomDestroyed, .roomReadyTimeout,
-             .challengeEvent, .enterRoom, .gameRoomOpError:
+             .opponentOffline, .opponentReconnect, .calculateAnswer, .drawAnswer, .admitWinAnswer,
+             .continueGameResult, .roomDestroyed, .roomReadyTimeout, .challengeEvent, .enterRoom,
+             .gameRoomOpError:
             play.handlePush(event)
         case .broadcastRoomClosed, .broadcastReset, .broadcastClearCache, .liveComment, .liveWinRate,
              .supportPush, .votePush, .magicEmoji, .championPresent, .championScoreChange, .redPacket,
-             .roomChatMessage, .chatRoomSystemNotify, .roomUserCount, .userEnterRoom, .userExitRoom,
-             .roomUserInfoChange:
+             .roomChatMessage, .chatRoomSystemNotify, .chatRoomClosed, .chatRoomAnnouncement,
+             .roomUserListChunk, .roomUserCount, .userEnterRoom, .userExitRoom, .roomUserInfoChange:
             spectate.handlePush(event)
-        case .lobbyUserCount, .userEnterLobby, .userExitLobby, .lobbyUserInfoChange, .privateChatMessage:
+        case .lobbyUserListChunk, .lobbyUserCount, .userEnterLobby, .userExitLobby, .lobbyUserInfoChange,
+             .privateChatMessage:
             community.handlePush(event)
-        case .gameMoneyChange, .userInfoUpdate, .taskAwardCount, .taskOnlineStatus, .systemNoticePush,
-             .lobbyBroadcast:
+        case .gameMoneyChange, .userInfoUpdate, .taskAwardCount, .taskOnlineStatus, .taskAwardNotify,
+             .roomVoteRebate, .systemNoticePush, .registerAwardMoney, .flyCutterRoomScore,
+             .enterFlyCutterRoomSfx, .roomChampionScore, .lobbyBroadcast:
             account.handlePush(event)
         case .kickOut(let kick):
             userInitiatedDisconnect = true
@@ -755,9 +780,43 @@ final class AppStore {
         let sgf = play.currentPlayStageSGF()
         let raw = sgf.serialize()
         let title = "\(sgf.blackPlayer) vs \(sgf.whitePlayer)（共 \(sgf.moves.count) 手）"
-        archive.loadCustomSGF(raw, sourceTitle: title)
+        _ = rooms.openReviewRoom(rawSGF: raw, sourceTitle: title, forceNewTab: true)
         context.onRequestSwitchWorkspace?(.archive)
-        context.showToast("已将当前棋局转入「棋谱与 AI 复盘」")
+        context.showToast("已将当前棋局转入复盘房间")
+    }
+
+    func openCompletedQueueItemInArchive(id: UUID) {
+        guard let item = reviewQueue.items.first(where: { $0.id == id }) else { return }
+        let sgfText = item.annotatedSGF ?? item.rawSGF
+        mistakeDrills.exitDrillMode(notify: false)
+        _ = rooms.openReviewRoom(rawSGF: sgfText, sourceTitle: item.title, forceNewTab: true)
+        context.onRequestSwitchWorkspace?(.archive)
+    }
+
+    @discardableResult
+    func extractMistakeCardsFromActiveArchive() -> Int {
+        guard let sgf = archive.activeSGF, let pos = archive.archivePosition else { return 0 }
+        var mainline: [Int: MoveStepAnalysis] = [:]
+        for (k, v) in archive.archiveMoveAnalyses where k.hasPrefix("main-") {
+            mainline[v.turnNumber] = v
+        }
+        let gameKey = archive.selectedChessBook?.chessID ?? "archive-\(sgf.moves.count)-\(sgf.blackPlayer)-\(sgf.whitePlayer)"
+        let title = archive.selectedChessBook?.title.isEmpty == false
+            ? (archive.selectedChessBook?.title ?? "本地棋谱")
+            : "\(sgf.blackPlayer.isEmpty ? "黑" : sgf.blackPlayer) vs \(sgf.whitePlayer.isEmpty ? "白" : sgf.whitePlayer)"
+        let added = mistakeDrills.importFromReview(
+            sgf: sgf,
+            gameKey: gameKey,
+            gameTitle: title,
+            position: pos,
+            mainlineAnalyses: mainline
+        )
+        if added > 0 {
+            context.showToast("已收录 \(added) 道个人错题至 FSRS 错题训练库")
+        } else {
+            context.showToast("当前棋谱暂无新增恶手（或均已收录在错题库中）")
+        }
+        return added
     }
 
     func exportArchiveSGF(to url: URL) throws {
