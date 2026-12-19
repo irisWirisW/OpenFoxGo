@@ -4,12 +4,19 @@ import Foundation
 import UniformTypeIdentifiers
 import YehuGoKit
 
+/// Top-level tabs shown in the developer & power-user Diagnostics window (`⌘D` / `⌘P`).
+enum DiagnosticsTab: Int, CaseIterable {
+    case nodes = 0
+    case sniffer = 1
+    case rpc = 2
+    case logs = 3
+}
+
 /// Developer & power-user engineering workbench (`⌘D` / `⌘P`).
 /// - Tab 0: 节点与连接稳定性 (Dynamic nodes, TCP probe, auto-reconnect, `20001:3` session renewal)
 /// - Tab 1: FGW 实时抓包监视器 (Live TX/RX/PUSH/OP_ERR packet sniffer, Protobuf tree inspector, JSON export, 1-click replay)
 /// - Tab 2: 通用 FGW RPC 调试台 (Presets, custom Hex sender, recursive wire tree, RPC history replay)
-/// - Tab 3: 本地 KataGo 引擎 (Auto-discovery, binary/model/config paths, visits/rules, 1-click self-test & stderr log)
-/// - Tab 4: 实时日志 (`~/Library/Logs/YehuGoKit/yehugokit.log`)
+/// - Tab 3: 实时日志 (`~/Library/Logs/YehuGoKit/yehugokit.log`)
 @MainActor
 final class DiagnosticsWindowController: NSWindowController {
     private let store: AppStore
@@ -83,93 +90,13 @@ final class DiagnosticsWindowController: NSWindowController {
     private let rpcTreeTextView = NSTextView()
     private let rpcRawHexTextView = NSTextView()
 
-    // MARK: - Tab 3: Local KataGo Engine Configuration (Full Workbench)
-    private var discoveredKataModels: [DiscoveredKataGoModel] = []
-    private let kataStatusPill = PillBadge(text: "检测中", color: StudioTheme.secondaryText)
-    private let kataStopBtn = UIFactory.button(title: "停止进程", symbol: "stop.circle", controlSize: .small, tint: StudioTheme.vermilion)
-    private let kataClearCacheBtn = UIFactory.button(title: "清空内存缓存", symbol: "sparkles", controlSize: .small)
-    private let kataPreviewCfgBtn = UIFactory.button(title: "预览 .cfg", symbol: "doc.text.magnifyingglass", controlSize: .small)
-    private let kataEnvProbeBtn = UIFactory.button(title: "环境探测", symbol: "cpu.fill", controlSize: .small, tint: StudioTheme.jade)
-    private let kataBenchmarkBtn = UIFactory.button(title: "线程调优", symbol: "gauge.with.dots.needle.67percent", controlSize: .small, tint: StudioTheme.amber)
-    private let kataSelfTestBtn = UIFactory.button(title: "自检基准 (19路)", symbol: "bolt.circle", controlSize: .small, tint: StudioTheme.indigo)
-
-    // 1. Paths & Models
-    private let kataBinaryField = UIFactory.textField(placeholder: "/opt/homebrew/bin/katago", controlSize: .small)
-    private let kataDiscoveredModelPopup = NSPopUpButton()
-    private let kataModelField = UIFactory.textField(placeholder: "/opt/homebrew/share/katago/kata1-...bin.gz", controlSize: .small)
-    private let kataHumanModelField = UIFactory.textField(placeholder: "可选：b18c384nbt-humanv0.bin.gz 人类棋风权重路径", controlSize: .small)
-    private let kataHumanProfilePopup = NSPopUpButton()
-    private let kataEnvSummaryLabel = UIFactory.label("", size: 11, color: StudioTheme.secondaryText, lines: 2)
-
-    // 2. Hardware & Acceleration
-    private let kataPresetSegment = NSSegmentedControl(
-        labels: KataGoPerformancePreset.allCases.map(\.displayName),
-        trackingMode: .selectOne,
-        target: nil,
-        action: nil
-    )
-    private let kataBackendPopup = NSPopUpButton()
-    private let kataAnalysisThreadsField = UIFactory.textField(placeholder: "2", controlSize: .small)
-    private let kataSearchThreadsField = UIFactory.textField(placeholder: "6", controlSize: .small)
-    private let kataBatchSizeField = UIFactory.textField(placeholder: "16", controlSize: .small)
-    private let kataCachePowerField = UIFactory.textField(placeholder: "20", controlSize: .small)
-    private let kataEvalCacheCheck = NSButton(checkboxWithTitle: "启用子树评估缓存 (useEvalCache)", target: nil, action: nil)
-    private let kataDiskCacheCheck = NSButton(checkboxWithTitle: "启用本地磁盘缓存 (秒开历史局面)", target: nil, action: nil)
-    private let kataDiskCacheLabel = UIFactory.label("磁盘缓存：—", size: 11, color: StudioTheme.secondaryText, monospacedDigits: true)
-    private let kataClearDiskCacheBtn = UIFactory.button(title: "清空磁盘缓存", symbol: "trash", controlSize: .small)
-
-    // 3. Per-Scenario Search Budgets
-    private let kataAutoVisitsField = UIFactory.textField(placeholder: "100", controlSize: .small)
-    private let kataVisitsField = UIFactory.textField(placeholder: "300", controlSize: .small)
-    private let kataScanVisitsField = UIFactory.textField(placeholder: "60", controlSize: .small)
-    private let kataScanStridePopup = NSPopUpButton()
-    private let kataMaxTimeField = UIFactory.textField(placeholder: "0", controlSize: .small)
-    private let kataWideRootNoiseField = UIFactory.textField(placeholder: "0.04", controlSize: .small)
-    private let kataStreamIntervalField = UIFactory.textField(placeholder: "0.25", controlSize: .small)
-    private let kataPonderVisitsField = UIFactory.textField(placeholder: "5000", controlSize: .small)
-    private let kataPDAField = UIFactory.textField(placeholder: "0.0", controlSize: .small)
-    private let kataIncludePolicyCheck = NSButton(checkboxWithTitle: "请求 Policy 先验分布（供热力图展示）", target: nil, action: nil)
-
-    // 4. Rules, Komi & Board Overlay Visualization
-    private let kataRulesPopup = NSPopUpButton()
-    private let kataAutoSyncKomiCheck = NSButton(checkboxWithTitle: "切换规则时自动同步推荐贴目", target: nil, action: nil)
-    private let kataDefaultKomiField = UIFactory.textField(placeholder: "7.5", controlSize: .small)
-    private let kataConservativePassCheck = NSButton(checkboxWithTitle: "稳健停招 (conservativePass)", target: nil, action: nil)
-    private let kataPreventCleanupCheck = NSButton(checkboxWithTitle: "禁止强行清死子 (preventCleanupPhase)", target: nil, action: nil)
-    private let kataMaxCandidatesField = UIFactory.textField(placeholder: "6", controlSize: .small)
-    private let kataMinVisitRatioField = UIFactory.textField(placeholder: "0.015", controlSize: .small)
-    private let kataPVLenField = UIFactory.textField(placeholder: "10", controlSize: .small)
-    private let kataOwnershipThresholdField = UIFactory.textField(placeholder: "0.55", controlSize: .small)
-
-    // 5. GTP Human-vs-AI Settings
-    private let kataSingleEngineCheck = NSButton(checkboxWithTitle: "人机对弈复用单 Analysis 引擎进程（免起双进程，节省约 50% 显存/内存）", target: nil, action: nil)
-    private let kataGTPVisitsField = UIFactory.textField(placeholder: "160", controlSize: .small)
-    private let kataGTPTimeField = UIFactory.textField(placeholder: "0", controlSize: .small)
-    private let kataHandicapPopup = NSPopUpButton()
-    private let kataMoveDelayField = UIFactory.textField(placeholder: "0.25", controlSize: .small)
-    private let kataAllowResignCheck = NSButton(checkboxWithTitle: "允许 AI 认输", target: nil, action: nil)
-    private let kataResignThresholdField = UIFactory.textField(placeholder: "5.0", controlSize: .small)
-
-    // 6. Advanced External Configs & Custom Overrides
-    private let kataUseExternalCfgCheck = NSButton(checkboxWithTitle: "使用外部自定义 .cfg 配置文件（默认关闭，由应用自动生成干净无日志污染的配置）", target: nil, action: nil)
-    private let kataAnalysisCfgField = UIFactory.textField(placeholder: "外部 analysis.cfg 路径（仅勾选上方开关时生效）", controlSize: .small)
-    private let kataGTPCfgField = UIFactory.textField(placeholder: "外部 gtp.cfg 路径（仅勾选上方开关时生效）", controlSize: .small)
-    private let kataCustomOverrideField = UIFactory.textField(placeholder: "附加 -override-config 参数，例如: rootNumSymmetriesToSample=2, cpuctExploration=1.0", controlSize: .small)
-
-    private let kataOutputTextView = NSTextView()
-    private let kataHandicapChoices: [(Int, String)] = [
-        (0, "分先 (无让子)"), (2, "让 2 子"), (3, "让 3 子"), (4, "让 4 子"),
-        (5, "让 5 子"), (6, "让 6 子"), (7, "让 7 子"), (8, "让 8 子"), (9, "让 9 子"),
-    ]
-
-    // MARK: - Tab 4: Live Log Viewer
+    // MARK: - Tab 3: Live Log Viewer
     private let logFilterSegment = NSSegmentedControl(labels: ["全部", "TX", "RX", "PUSH", "OP_ERR", "TIMEOUT", "HTTP", "KATAGO"], trackingMode: .selectOne, target: nil, action: nil)
     private let autoRefreshCheck = NSButton(checkboxWithTitle: "自动刷新 (2s)", target: nil, action: nil)
     private let logPathLabel = UIFactory.label("", size: 11, color: StudioTheme.secondaryText)
     private let liveLogTextView = NSTextView()
     private var logRefreshTask: Task<Void, Never>?
     private var logLoadTask: Task<Void, Never>?
-    private var runtimeBadgeTask: Task<Void, Never>?
 
     private let timeFormatter: DateFormatter = {
         let df = DateFormatter()
@@ -185,14 +112,13 @@ final class DiagnosticsWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        win.title = "工程诊断、FGW 抓包监视器与本地 KataGo 引擎"
+        win.title = "工程诊断与 FGW 抓包监视器"
         win.minSize = NSSize(width: 780, height: 540)
         win.center()
         super.init(window: win)
         setupUI()
         bindStore()
         startPacketTraceSubscription()
-        loadKataGoFieldsFromStore()
         render()
         reloadLiveLog()
     }
@@ -202,31 +128,18 @@ final class DiagnosticsWindowController: NSWindowController {
     deinit {
         logRefreshTask?.cancel()
         logLoadTask?.cancel()
-        runtimeBadgeTask?.cancel()
         packetStreamTask?.cancel()
     }
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
-        applyKataGoConfigToFields(store.context.localKataGoConfig)
         render()
-        Task { [weak self] in
-            guard let self else { return }
-            await self.store.settings.refreshDiscoveredLocalKataGoModels()
-            await self.store.settings.refreshKataGoDiskCacheStats()
-        }
     }
 
     func selectTab(index: Int) {
         guard index >= 0, index < tabView.numberOfTabViewItems else { return }
         tabView.selectTabViewItem(at: index)
-        if index == 3 {
-            Task { [weak self] in
-                guard let self else { return }
-                await self.store.settings.refreshDiscoveredLocalKataGoModels()
-                await self.store.settings.refreshKataGoDiskCacheStats()
-            }
-        } else if index == 4 {
+        if index == DiagnosticsTab.logs.rawValue {
             reloadLiveLog()
         }
     }
@@ -246,10 +159,6 @@ final class DiagnosticsWindowController: NSWindowController {
         rpcTab.label = "通用 RPC 调试台"
         rpcTab.view = buildRPCTab()
 
-        let kataTab = NSTabViewItem(identifier: "katago")
-        kataTab.label = "本地 KataGo 引擎"
-        kataTab.view = buildKataGoTab()
-
         let logTab = NSTabViewItem(identifier: "logs")
         logTab.label = "实时日志"
         logTab.view = buildLiveLogTab()
@@ -257,7 +166,6 @@ final class DiagnosticsWindowController: NSWindowController {
         tabView.addTabViewItem(nodesTab)
         tabView.addTabViewItem(snifferTab)
         tabView.addTabViewItem(rpcTab)
-        tabView.addTabViewItem(kataTab)
         tabView.addTabViewItem(logTab)
 
         content.addAutoLayoutSubview(tabView)
@@ -495,284 +403,7 @@ final class DiagnosticsWindowController: NSWindowController {
         return container
     }
 
-    // MARK: - Tab 3: Local KataGo Engine Configuration
-
-    private final class FlippedFormHostView: NSView {
-        override var isFlipped: Bool { true }
-    }
-
-    private func buildKataGoTab() -> NSView {
-        let container = NSView()
-
-        let autoBtn = UIFactory.button(title: "自动探测", symbol: "wand.and.stars", controlSize: .small, target: self, action: #selector(autoDiscoverKataGo))
-        kataStopBtn.target = self
-        kataStopBtn.action = #selector(stopKataGoProcesses)
-        kataClearCacheBtn.target = self
-        kataClearCacheBtn.action = #selector(clearKataGoEvalCacheAction)
-        kataPreviewCfgBtn.target = self
-        kataPreviewCfgBtn.action = #selector(previewGeneratedKataGoCfg)
-        kataEnvProbeBtn.target = self
-        kataEnvProbeBtn.action = #selector(probeKataGoEnvironmentAction)
-        kataBenchmarkBtn.target = self
-        kataBenchmarkBtn.action = #selector(runKataGoBenchmarkAction)
-        kataSelfTestBtn.target = self
-        kataSelfTestBtn.action = #selector(runKataGoSelfTest)
-        kataDiskCacheCheck.target = self
-        kataDiskCacheCheck.action = #selector(toggleKataDiskCacheAction)
-        kataClearDiskCacheBtn.target = self
-        kataClearDiskCacheBtn.action = #selector(clearKataDiskCacheAction)
-        let saveBtn = UIFactory.button(title: "保存并应用配置", symbol: "checkmark.circle.fill", prominent: true, controlSize: .small, target: self, action: #selector(saveKataGoConfig))
-
-        let headerRow = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
-            kataStatusPill,
-            UIFactory.spacer(),
-            autoBtn,
-            kataEnvProbeBtn,
-            kataBenchmarkBtn,
-            kataStopBtn,
-            kataClearCacheBtn,
-            kataPreviewCfgBtn,
-            kataSelfTestBtn,
-            saveBtn,
-        ])
-
-        for f in [kataBinaryField, kataModelField, kataHumanModelField, kataAnalysisCfgField, kataGTPCfgField, kataCustomOverrideField] {
-            f.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        }
-
-        let numericFields: [(NSTextField, CGFloat)] = [
-            (kataAnalysisThreadsField, 54), (kataSearchThreadsField, 54),
-            (kataBatchSizeField, 54), (kataCachePowerField, 54),
-            (kataAutoVisitsField, 66), (kataVisitsField, 66), (kataScanVisitsField, 66),
-            (kataMaxTimeField, 58), (kataWideRootNoiseField, 58),
-            (kataStreamIntervalField, 58), (kataPonderVisitsField, 66), (kataPDAField, 54),
-            (kataDefaultKomiField, 58),
-            (kataMaxCandidatesField, 54), (kataMinVisitRatioField, 64),
-            (kataPVLenField, 54), (kataOwnershipThresholdField, 58),
-            (kataGTPVisitsField, 66), (kataGTPTimeField, 58),
-            (kataMoveDelayField, 58), (kataResignThresholdField, 58),
-        ]
-        for (f, width) in numericFields {
-            f.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
-            f.alignment = .right
-            f.widthAnchor.constraint(equalToConstant: width).isActive = true
-        }
-
-        // Configure popups, segments & checkboxes
-        kataDiscoveredModelPopup.controlSize = .small
-        kataDiscoveredModelPopup.target = self
-        kataDiscoveredModelPopup.action = #selector(discoveredModelSelected)
-
-        for p in KataGoHumanSLProfilePreset.allCases {
-            kataHumanProfilePopup.addItem(withTitle: p.displayName)
-        }
-        kataHumanProfilePopup.controlSize = .small
-
-        kataPresetSegment.segmentStyle = .rounded
-        kataPresetSegment.controlSize = .small
-        kataPresetSegment.target = self
-        kataPresetSegment.action = #selector(kataPresetSegmentChanged)
-
-        for m in KataGoComputeBackendMode.allCases {
-            kataBackendPopup.addItem(withTitle: m.displayName)
-        }
-        kataBackendPopup.controlSize = .small
-
-        for s in KataGoFullScanStrideMode.allCases {
-            kataScanStridePopup.addItem(withTitle: s.displayName)
-        }
-        kataScanStridePopup.controlSize = .small
-
-        for r in KataGoRuleSet.allCases {
-            kataRulesPopup.addItem(withTitle: r.displayName)
-        }
-        kataRulesPopup.controlSize = .small
-        kataRulesPopup.target = self
-        kataRulesPopup.action = #selector(kataRulesSelectionChanged)
-
-        for (_, title) in kataHandicapChoices {
-            kataHandicapPopup.addItem(withTitle: title)
-        }
-        kataHandicapPopup.controlSize = .small
-
-        for chk in [
-            kataEvalCacheCheck, kataDiskCacheCheck, kataIncludePolicyCheck, kataSingleEngineCheck,
-            kataAutoSyncKomiCheck, kataConservativePassCheck,
-            kataPreventCleanupCheck, kataAllowResignCheck, kataUseExternalCfgCheck,
-        ] {
-            chk.controlSize = .small
-        }
-        kataUseExternalCfgCheck.target = self
-        kataUseExternalCfgCheck.action = #selector(kataExternalCfgCheckboxChanged)
-
-        let pickBinBtn = UIFactory.button(title: "浏览…", controlSize: .small, target: self, action: #selector(pickKataBinary))
-        let pickModelBtn = UIFactory.button(title: "浏览…", controlSize: .small, target: self, action: #selector(pickKataModel))
-        let pickHumanBtn = UIFactory.button(title: "浏览…", controlSize: .small, target: self, action: #selector(pickKataHumanModel))
-        let clearHumanBtn = UIFactory.button(title: "清除", controlSize: .small, target: self, action: #selector(clearKataHumanModel))
-        let pickAnalysisCfgBtn = UIFactory.button(title: "浏览…", controlSize: .small, target: self, action: #selector(pickKataAnalysisCfg))
-        let pickGTPCfgBtn = UIFactory.button(title: "浏览…", controlSize: .small, target: self, action: #selector(pickKataGTPCfg))
-
-        func sectionHeader(_ title: String, subtitle: String) -> NSStackView {
-            UIFactory.hStack(spacing: 8, alignment: .firstBaseline, views: [
-                UIFactory.label(title, size: 12, weight: .bold, color: StudioTheme.primaryText),
-                UIFactory.label(subtitle, size: 11, color: StudioTheme.tertiaryText),
-                UIFactory.spacer(),
-            ])
-        }
-
-        func formRow(_ title: String, views: [NSView]) -> NSStackView {
-            let lbl = UIFactory.label(title, size: 11.5, weight: .medium, color: StudioTheme.secondaryText)
-            lbl.widthAnchor.constraint(equalToConstant: 138).isActive = true
-            return UIFactory.hStack(spacing: 8, alignment: .centerY, views: [lbl] + views)
-        }
-
-        // Section 1: Paths & Models
-        let s1Header = sectionHeader("1. 引擎与神经网络权重", subtitle: "自动扫描 /opt/homebrew/share/katago 等目录，支持双模型拟人分析")
-        let rBin = formRow("KataGo 可执行文件:", views: [kataBinaryField, pickBinBtn])
-        let rModelDisc = formRow("已发现本机权重:", views: [kataDiscoveredModelPopup, UIFactory.spacer()])
-        let rModelPath = formRow("主权重文件路径:", views: [kataModelField, pickModelBtn])
-        let rHumanModel = formRow("Human SL 拟人权重:", views: [kataHumanModelField, pickHumanBtn, clearHumanBtn])
-        let rHumanProfile = formRow("人类段位/年代棋风:", views: [kataHumanProfilePopup, UIFactory.label("（配置 humanv0 权重后生效）", size: 11, color: StudioTheme.tertiaryText), UIFactory.spacer()])
-        kataEnvSummaryLabel.isHidden = true
-        let rEnvSummary = formRow("二进制与硬件诊断:", views: [kataEnvSummaryLabel])
-
-        // Section 2: Hardware & Apple Silicon Acceleration
-        let s2Header = sectionHeader("2. 性能预设与 Apple Silicon 硬件加速", subtitle: "支持 Metal GPU 与 CoreML 神经网络引擎 (ANE) 异构并行")
-        let rPreset = formRow("算力档位预设:", views: [kataPresetSegment, UIFactory.spacer()])
-        let rBackend = formRow("推理后端调度:", views: [kataBackendPopup, UIFactory.spacer()])
-        let rThreads = formRow("并发与批处理:", views: [
-            UIFactory.label("分析并行盘面:", size: 11, color: StudioTheme.secondaryText), kataAnalysisThreadsField,
-            UIFactory.label("MCTS搜索线程:", size: 11, color: StudioTheme.secondaryText), kataSearchThreadsField,
-            UIFactory.label("NN最大Batch:", size: 11, color: StudioTheme.secondaryText), kataBatchSizeField,
-            UIFactory.label("哈希表(2^N):", size: 11, color: StudioTheme.secondaryText), kataCachePowerField,
-            UIFactory.spacer(),
-        ])
-        let rCache = formRow("内存与磁盘缓存:", views: [kataEvalCacheCheck, kataDiskCacheCheck, kataDiskCacheLabel, kataClearDiskCacheBtn, UIFactory.spacer()])
-
-        // Section 3: Per-Scenario Search Budgets
-        let s3Header = sectionHeader("3. 分场景搜索计算量、流式增量与探索度", subtitle: "彻底解除固定上限，支持流式推送、后台思考上限、PDA 偏置与 Policy 输出")
-        let rVisits = formRow("各场景 Visits:", views: [
-            UIFactory.label("逐手自动:", size: 11, color: StudioTheme.secondaryText), kataAutoVisitsField,
-            UIFactory.label("手动深度:", size: 11, color: StudioTheme.secondaryText), kataVisitsField,
-            UIFactory.label("全盘扫描:", size: 11, color: StudioTheme.secondaryText), kataScanVisitsField,
-            UIFactory.label("扫描步长:", size: 11, color: StudioTheme.secondaryText), kataScanStridePopup,
-            UIFactory.spacer(),
-        ])
-        let rTimeNoise = formRow("限时与探索噪声:", views: [
-            UIFactory.label("单步限时(秒,0=不限):", size: 11, color: StudioTheme.secondaryText), kataMaxTimeField,
-            UIFactory.label("wideRootNoise(0~0.2):", size: 11, color: StudioTheme.secondaryText), kataWideRootNoiseField,
-            UIFactory.label("PDA(-3~3):", size: 11, color: StudioTheme.secondaryText), kataPDAField,
-            UIFactory.spacer(),
-        ])
-        let rStreamPonder = formRow("流式思考与策略:", views: [
-            UIFactory.label("流式间隔(秒,0=关):", size: 11, color: StudioTheme.secondaryText), kataStreamIntervalField,
-            UIFactory.label("后台思考上限(V):", size: 11, color: StudioTheme.secondaryText), kataPonderVisitsField,
-            kataIncludePolicyCheck,
-            UIFactory.spacer(),
-        ])
-
-        // Section 4: Rules, Komi & Board Overlay
-        let s4Header = sectionHeader("4. 棋规贴目与棋盘可视化叠加", subtitle: "控制选点数量、低访问量长尾噪音过滤、悬停变化图深度与领地判定阈值")
-        let rRules = formRow("围棋规则与贴目:", views: [
-            kataRulesPopup,
-            UIFactory.label("默认贴目:", size: 11, color: StudioTheme.secondaryText), kataDefaultKomiField,
-            kataAutoSyncKomiCheck,
-            UIFactory.spacer(),
-        ])
-        let rEndgame = formRow("终局行为微调:", views: [
-            kataConservativePassCheck,
-            kataPreventCleanupCheck,
-            UIFactory.spacer(),
-        ])
-        let rViz = formRow("棋盘叠加显示:", views: [
-            UIFactory.label("最多选点数:", size: 11, color: StudioTheme.secondaryText), kataMaxCandidatesField,
-            UIFactory.label("最低访问占比:", size: 11, color: StudioTheme.secondaryText), kataMinVisitRatioField,
-            UIFactory.label("悬停变化图手数:", size: 11, color: StudioTheme.secondaryText), kataPVLenField,
-            UIFactory.label("领地阈值:", size: 11, color: StudioTheme.secondaryText), kataOwnershipThresholdField,
-            UIFactory.spacer(),
-        ])
-
-        // Section 5: Local GTP Human-vs-AI
-        let s5Header = sectionHeader("5. 本地离线人机对弈 (单引擎 / GTP)", subtitle: "支持复用 Analysis 单进程省内存或独立 GTP，2~9 子让子与认输阈值")
-        let rGTP0 = formRow("对弈引擎架构:", views: [kataSingleEngineCheck, UIFactory.spacer()])
-        let rGTP1 = formRow("对弈强度与让子:", views: [
-            UIFactory.label("对弈Visits:", size: 11, color: StudioTheme.secondaryText), kataGTPVisitsField,
-            UIFactory.label("限时(秒,0=不限):", size: 11, color: StudioTheme.secondaryText), kataGTPTimeField,
-            UIFactory.label("固定让子:", size: 11, color: StudioTheme.secondaryText), kataHandicapPopup,
-            UIFactory.label("落子延迟(秒):", size: 11, color: StudioTheme.secondaryText), kataMoveDelayField,
-            UIFactory.spacer(),
-        ])
-        let rGTP2 = formRow("认输策略:", views: [
-            kataAllowResignCheck,
-            UIFactory.label("认输胜率阈值(%):", size: 11, color: StudioTheme.secondaryText), kataResignThresholdField,
-            UIFactory.spacer(),
-        ])
-
-        // Section 6: Advanced External Config & Custom Override
-        let s6Header = sectionHeader("6. 高级外部配置与自定义键值覆盖", subtitle: "支持外部 .cfg 或直接注入任意 KataGo 原生配置项")
-        let rExtToggle = formRow("外部配置文件:", views: [kataUseExternalCfgCheck, UIFactory.spacer()])
-        let rExtAnalysis = formRow("外部 Analysis.cfg:", views: [kataAnalysisCfgField, pickAnalysisCfgBtn])
-        let rExtGTP = formRow("外部 GTP.cfg:", views: [kataGTPCfgField, pickGTPCfgBtn])
-        let rOverride = formRow("附加 override-config:", views: [kataCustomOverrideField])
-
-        let formRows: [NSView] = [
-            s1Header, rBin, rModelDisc, rModelPath, rHumanModel, rHumanProfile, rEnvSummary,
-            UIFactory.divider(),
-            s2Header, rPreset, rBackend, rThreads, rCache,
-            UIFactory.divider(),
-            s3Header, rVisits, rTimeNoise, rStreamPonder,
-            UIFactory.divider(),
-            s4Header, rRules, rEndgame, rViz,
-            UIFactory.divider(),
-            s5Header, rGTP0, rGTP1, rGTP2,
-            UIFactory.divider(),
-            s6Header, rExtToggle, rExtAnalysis, rExtGTP, rOverride,
-        ]
-
-        let formStack = UIFactory.vStack(spacing: 7, alignment: .leading, views: formRows)
-        for row in formRows {
-            row.widthAnchor.constraint(equalTo: formStack.widthAnchor).isActive = true
-        }
-
-        let docView = FlippedFormHostView()
-        docView.translatesAutoresizingMaskIntoConstraints = false
-        docView.addAutoLayoutSubview(formStack)
-        formStack.pinEdges(to: docView, insets: .init(top: 10, left: 12, bottom: 12, right: 14))
-
-        let formScroll = NSScrollView()
-        formScroll.documentView = docView
-        formScroll.hasVerticalScroller = true
-        formScroll.drawsBackground = true
-        formScroll.backgroundColor = StudioTheme.cardSurface
-        formScroll.borderType = .bezelBorder
-
-        if let clip = formScroll.contentView as NSClipView? {
-            NSLayoutConstraint.activate([
-                docView.widthAnchor.constraint(equalTo: clip.widthAnchor),
-            ])
-        }
-
-        configureMonoTextView(kataOutputTextView)
-        kataOutputTextView.string = "点击「自检基准 (19路)」测试当前 Metal/ANE 后端吞吐速度 (Visits/s)，或点击「预览 .cfg」审阅应用生成的完整配置。"
-        let outScroll = makeScroll(for: kataOutputTextView)
-        outScroll.heightAnchor.constraint(equalToConstant: 145).isActive = true
-
-        let stack = UIFactory.vStack(spacing: 8, alignment: .leading, views: [
-            headerRow,
-            formScroll,
-            UIFactory.label("引擎基准自检、配置预览与进程诊断输出", size: 11.5, weight: .semibold),
-            outScroll,
-        ])
-        for v in [headerRow, formScroll, outScroll] {
-            v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
-
-        container.addAutoLayoutSubview(stack)
-        stack.pinEdges(to: container, insets: .init(top: 10, left: 12, bottom: 10, right: 12))
-        return container
-    }
-
-    // MARK: - Tab 4: Live Log Viewer
+    // MARK: - Tab 3: Live Log Viewer
 
     private func buildLiveLogTab() -> NSView {
         let container = NSView()
@@ -934,7 +565,7 @@ final class DiagnosticsWindowController: NSWindowController {
         bodyHexField.stringValue = pkt.note.contains("redacted") ? "" : pkt.rawHex
         rpcStatusLabel.stringValue = "已从抓包 #\(pkt.id) (\(pkt.serviceName) \(pkt.serverType):\(pkt.messageID)) 导入，点击「发送 RPC」即可重放"
         rpcStatusLabel.textColor = StudioTheme.indigo
-        selectTab(index: 2)
+        selectTab(index: DiagnosticsTab.rpc.rawValue)
     }
 
     // MARK: - Store Binding & Rendering
@@ -942,11 +573,8 @@ final class DiagnosticsWindowController: NSWindowController {
     private func bindStore() {
         store.didChange
             .filter { $0 == .diagnostics || $0 == .auth || $0 == .settings }
-            .sink { [weak self] domain in
+            .sink { [weak self] _ in
                 guard let self, self.window?.isVisible == true else { return }
-                if domain == .diagnostics || domain == .settings {
-                    self.applyKataGoConfigToFields(self.store.context.localKataGoConfig)
-                }
                 self.render()
             }
             .store(in: &cancellables)
@@ -986,7 +614,6 @@ final class DiagnosticsWindowController: NSWindowController {
         logTextView.string = combined.joined(separator: "\n")
 
         rebuildRPCHistoryPopup()
-        updateKataGoStatusBadge()
     }
 
     private func rebuildRPCHistoryPopup() {
@@ -1005,244 +632,7 @@ final class DiagnosticsWindowController: NSWindowController {
         }
     }
 
-    // MARK: - KataGo Config Helpers
-
-    private func loadKataGoFieldsFromStore() {
-        applyKataGoConfigToFields(store.context.localKataGoConfig)
-        updateKataGoStatusBadge()
-    }
-
-    private func applyKataGoConfigToFields(_ cfg: LocalKataGoConfig) {
-        kataBinaryField.stringValue = cfg.binaryPath
-        kataModelField.stringValue = cfg.modelPath
-        kataHumanModelField.stringValue = cfg.humanModelPath
-
-        // Discovered models dropdown
-        discoveredKataModels = store.settings.discoveredLocalKataGoModels().filter { !$0.isHumanSLModel }
-        kataDiscoveredModelPopup.removeAllItems()
-        if discoveredKataModels.isEmpty {
-            kataDiscoveredModelPopup.addItem(withTitle: "未在常见目录发现权重（可手动浏览选择）")
-        } else {
-            kataDiscoveredModelPopup.addItem(withTitle: "从本机已发现的 \(discoveredKataModels.count) 个权重中快速切换…")
-            var matched = 0
-            for (idx, m) in discoveredKataModels.enumerated() {
-                kataDiscoveredModelPopup.addItem(withTitle: m.displayTitle)
-                if m.path == cfg.modelPath {
-                    matched = idx + 1
-                }
-            }
-            kataDiscoveredModelPopup.selectItem(at: matched)
-        }
-
-        if let hpIdx = KataGoHumanSLProfilePreset.allCases.firstIndex(where: { $0.rawValue == cfg.humanSLProfile }) {
-            kataHumanProfilePopup.selectItem(at: hpIdx)
-        } else {
-            kataHumanProfilePopup.selectItem(at: 0)
-        }
-
-        if let pIdx = KataGoPerformancePreset.allCases.firstIndex(of: cfg.preset) {
-            kataPresetSegment.selectedSegment = pIdx
-        }
-        if let bIdx = KataGoComputeBackendMode.allCases.firstIndex(of: cfg.computeBackend) {
-            kataBackendPopup.selectItem(at: bIdx)
-        }
-        kataAnalysisThreadsField.stringValue = "\(cfg.numAnalysisThreads)"
-        kataSearchThreadsField.stringValue = "\(cfg.numSearchThreads)"
-        kataBatchSizeField.stringValue = "\(cfg.nnMaxBatchSize)"
-        kataCachePowerField.stringValue = "\(cfg.nnCacheSizePowerOfTwo)"
-        kataEvalCacheCheck.state = cfg.useEvalCache ? .on : .off
-        kataDiskCacheCheck.state = store.context.diskAnalysisCacheEnabled ? .on : .off
-        if let stats = store.settings.kataGoDiskCacheStats {
-            let mb = Double(stats.totalBytes) / (1024.0 * 1024.0)
-            kataDiskCacheLabel.stringValue = String(format: "%d条 · %.2fMB", stats.fileCount, mb)
-            kataClearDiskCacheBtn.isEnabled = stats.fileCount > 0
-        } else {
-            kataDiskCacheLabel.stringValue = "磁盘缓存：—"
-            kataClearDiskCacheBtn.isEnabled = true
-        }
-
-        var envNotes: [String] = []
-        if let rep = store.settings.kataGoEnvReport {
-            envNotes.append(rep.summaryText)
-            if let warn = rep.compatibilityWarning { envNotes.append("⚠ \(warn)") }
-        }
-        if let bench = store.settings.kataGoBenchmarkResult {
-            envNotes.append("基准：\(bench.summaryText)")
-        }
-        kataEnvSummaryLabel.stringValue = envNotes.joined(separator: "\n")
-        kataEnvSummaryLabel.isHidden = envNotes.isEmpty
-        kataEnvProbeBtn.title = store.settings.isProbingKataGoEnv ? "探测中…" : "环境探测"
-        kataEnvProbeBtn.isEnabled = !store.settings.isProbingKataGoEnv && cfg.isBinaryAvailable
-        kataBenchmarkBtn.title = store.settings.isRunningKataGoBenchmark ? "调优中…" : "线程调优"
-        kataBenchmarkBtn.isEnabled = !store.settings.isRunningKataGoBenchmark && cfg.isReadyForAnalysis
-
-        kataAutoVisitsField.stringValue = "\(cfg.autoStepMaxVisits)"
-        kataVisitsField.stringValue = "\(cfg.maxVisits)"
-        kataScanVisitsField.stringValue = "\(cfg.fullScanMaxVisits)"
-        if let sIdx = KataGoFullScanStrideMode.allCases.firstIndex(of: cfg.fullScanStrideMode) {
-            kataScanStridePopup.selectItem(at: sIdx)
-        }
-        kataMaxTimeField.stringValue = cfg.maxTimeSeconds > 0 ? String(format: "%.1f", cfg.maxTimeSeconds) : "0"
-        kataWideRootNoiseField.stringValue = String(format: "%.2f", cfg.wideRootNoise)
-        kataStreamIntervalField.stringValue = cfg.streamingReportIntervalSeconds > 0
-            ? String(format: "%.2f", cfg.streamingReportIntervalSeconds)
-            : "0"
-        kataPonderVisitsField.stringValue = "\(cfg.ponderMaxVisits)"
-        kataPDAField.stringValue = String(format: "%.1f", cfg.playoutDoublingAdvantage)
-        kataIncludePolicyCheck.state = cfg.includePolicyInAnalysis ? .on : .off
-
-        if let rIdx = KataGoRuleSet.allCases.firstIndex(where: { $0.rawValue == cfg.rules.lowercased() }) {
-            kataRulesPopup.selectItem(at: rIdx)
-        }
-        kataAutoSyncKomiCheck.state = cfg.autoSyncKomiWithRules ? .on : .off
-        kataDefaultKomiField.stringValue = String(format: "%.1f", cfg.defaultKomi)
-        kataConservativePassCheck.state = cfg.conservativePass ? .on : .off
-        kataPreventCleanupCheck.state = cfg.preventCleanupPhase ? .on : .off
-        kataMaxCandidatesField.stringValue = "\(cfg.maxCandidateCount)"
-        kataMinVisitRatioField.stringValue = String(format: "%.3f", cfg.minCandidateVisitRatio)
-        kataPVLenField.stringValue = "\(cfg.pvMaxLength)"
-        kataOwnershipThresholdField.stringValue = String(format: "%.2f", cfg.ownershipThreshold)
-
-        kataSingleEngineCheck.state = cfg.useSingleEngineForPlay ? .on : .off
-        kataGTPVisitsField.stringValue = "\(cfg.gtpMaxVisits)"
-        kataGTPTimeField.stringValue = cfg.gtpMaxTimeSeconds > 0 ? String(format: "%.1f", cfg.gtpMaxTimeSeconds) : "0"
-        if let hIdx = kataHandicapChoices.firstIndex(where: { $0.0 == cfg.gtpHandicapStones }) {
-            kataHandicapPopup.selectItem(at: hIdx)
-        } else {
-            kataHandicapPopup.selectItem(at: 0)
-        }
-        kataMoveDelayField.stringValue = String(format: "%.2f", cfg.gtpMoveDelaySeconds)
-        kataAllowResignCheck.state = cfg.gtpAllowResignation ? .on : .off
-        kataResignThresholdField.stringValue = String(format: "%.1f", cfg.gtpResignThresholdPercent)
-
-        kataUseExternalCfgCheck.state = cfg.useExternalConfigFiles ? .on : .off
-        kataAnalysisCfgField.stringValue = cfg.analysisConfigPath
-        kataGTPCfgField.stringValue = cfg.gtpConfigPath
-        kataCustomOverrideField.stringValue = cfg.customOverrideConfig
-        updateExternalCfgFieldEnablement()
-    }
-
-    private func updateExternalCfgFieldEnablement() {
-        let enabled = (kataUseExternalCfgCheck.state == .on)
-        kataAnalysisCfgField.isEnabled = enabled
-        kataGTPCfgField.isEnabled = enabled
-    }
-
-    private func collectKataGoConfigFromFields() -> LocalKataGoConfig {
-        var cfg = store.context.localKataGoConfig
-
-        func intVal(_ field: NSTextField, fallback: Int, range: ClosedRange<Int>) -> Int {
-            let v = Int(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? fallback
-            return min(range.upperBound, max(range.lowerBound, v))
-        }
-
-        func doubleVal(_ field: NSTextField, fallback: Double, range: ClosedRange<Double>) -> Double {
-            let v = Double(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? fallback
-            return min(range.upperBound, max(range.lowerBound, v))
-        }
-
-        cfg.binaryPath = kataBinaryField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        cfg.modelPath = kataModelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        cfg.humanModelPath = kataHumanModelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let hpAll = KataGoHumanSLProfilePreset.allCases
-        let hpIdx = kataHumanProfilePopup.indexOfSelectedItem
-        if hpIdx >= 0, hpIdx < hpAll.count {
-            cfg.humanSLProfile = hpAll[hpIdx].rawValue
-        }
-
-        let pAll = KataGoPerformancePreset.allCases
-        let pIdx = kataPresetSegment.selectedSegment
-        if pIdx >= 0, pIdx < pAll.count {
-            cfg.preset = pAll[pIdx]
-        }
-
-        let bAll = KataGoComputeBackendMode.allCases
-        let bIdx = kataBackendPopup.indexOfSelectedItem
-        if bIdx >= 0, bIdx < bAll.count {
-            cfg.computeBackend = bAll[bIdx]
-        }
-
-        cfg.numAnalysisThreads = intVal(kataAnalysisThreadsField, fallback: 2, range: 1...16)
-        cfg.numSearchThreads = intVal(kataSearchThreadsField, fallback: 6, range: 1...64)
-        cfg.nnMaxBatchSize = intVal(kataBatchSizeField, fallback: 16, range: 1...256)
-        cfg.nnCacheSizePowerOfTwo = intVal(kataCachePowerField, fallback: 20, range: 14...25)
-        cfg.useEvalCache = (kataEvalCacheCheck.state == .on)
-
-        cfg.autoStepMaxVisits = intVal(kataAutoVisitsField, fallback: 100, range: 10...5_000)
-        cfg.maxVisits = intVal(kataVisitsField, fallback: 300, range: 10...20_000)
-        cfg.fullScanMaxVisits = intVal(kataScanVisitsField, fallback: 60, range: 10...5_000)
-
-        let sAll = KataGoFullScanStrideMode.allCases
-        let sIdx = kataScanStridePopup.indexOfSelectedItem
-        if sIdx >= 0, sIdx < sAll.count {
-            cfg.fullScanStrideMode = sAll[sIdx]
-        }
-        cfg.maxTimeSeconds = doubleVal(kataMaxTimeField, fallback: 0, range: 0...300)
-        cfg.wideRootNoise = doubleVal(kataWideRootNoiseField, fallback: 0.04, range: 0...0.50)
-        cfg.streamingReportIntervalSeconds = doubleVal(kataStreamIntervalField, fallback: 0.25, range: 0...5.0)
-        cfg.ponderMaxVisits = intVal(kataPonderVisitsField, fallback: 5000, range: 200...50_000)
-        cfg.playoutDoublingAdvantage = doubleVal(kataPDAField, fallback: 0.0, range: -3.0...3.0)
-        cfg.includePolicyInAnalysis = (kataIncludePolicyCheck.state == .on)
-
-        let rAll = KataGoRuleSet.allCases
-        let rIdx = kataRulesPopup.indexOfSelectedItem
-        if rIdx >= 0, rIdx < rAll.count {
-            cfg.rules = rAll[rIdx].rawValue
-        }
-        cfg.autoSyncKomiWithRules = (kataAutoSyncKomiCheck.state == .on)
-        cfg.defaultKomi = doubleVal(kataDefaultKomiField, fallback: 7.5, range: -50...50)
-        cfg.conservativePass = (kataConservativePassCheck.state == .on)
-        cfg.preventCleanupPhase = (kataPreventCleanupCheck.state == .on)
-
-        cfg.maxCandidateCount = intVal(kataMaxCandidatesField, fallback: 6, range: 1...15)
-        cfg.minCandidateVisitRatio = doubleVal(kataMinVisitRatioField, fallback: 0.015, range: 0...0.25)
-        cfg.pvMaxLength = intVal(kataPVLenField, fallback: 10, range: 2...30)
-        cfg.ownershipThreshold = doubleVal(kataOwnershipThresholdField, fallback: 0.55, range: 0.15...0.95)
-
-        cfg.useSingleEngineForPlay = (kataSingleEngineCheck.state == .on)
-        cfg.gtpMaxVisits = intVal(kataGTPVisitsField, fallback: 160, range: 10...10_000)
-        cfg.gtpMaxTimeSeconds = doubleVal(kataGTPTimeField, fallback: 0, range: 0...300)
-        let hIdx = kataHandicapPopup.indexOfSelectedItem
-        if hIdx >= 0, hIdx < kataHandicapChoices.count {
-            cfg.gtpHandicapStones = kataHandicapChoices[hIdx].0
-        }
-        cfg.gtpMoveDelaySeconds = doubleVal(kataMoveDelayField, fallback: 0.25, range: 0...5.0)
-        cfg.gtpAllowResignation = (kataAllowResignCheck.state == .on)
-        cfg.gtpResignThresholdPercent = doubleVal(kataResignThresholdField, fallback: 5.0, range: 1.0...25.0)
-
-        cfg.useExternalConfigFiles = (kataUseExternalCfgCheck.state == .on)
-        cfg.analysisConfigPath = kataAnalysisCfgField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        cfg.gtpConfigPath = kataGTPCfgField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        cfg.customOverrideConfig = kataCustomOverrideField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return cfg
-    }
-
-    private func updateKataGoStatusBadge() {
-        runtimeBadgeTask?.cancel()
-        let cfg = store.context.localKataGoConfig
-        if !cfg.isBinaryAvailable {
-            kataStatusPill.configure(text: "未找到 katago", color: StudioTheme.vermilion)
-            kataStopBtn.isEnabled = false
-            return
-        }
-        if !cfg.isReadyForAnalysis {
-            kataStatusPill.configure(text: "缺少权重文件", color: StudioTheme.amber)
-            kataStopBtn.isEnabled = false
-            return
-        }
-        runtimeBadgeTask = Task { [weak self] in
-            guard let self else { return }
-            let st = await self.store.settings.fetchLocalKataGoRuntimeStatus()
-            guard !Task.isCancelled else { return }
-            let color = st.anyProcessRunning ? StudioTheme.jade : StudioTheme.indigo
-            self.kataStatusPill.configure(text: st.summaryBadgeText, color: color)
-            self.kataStopBtn.isEnabled = st.anyProcessRunning
-            self.kataClearCacheBtn.isEnabled = st.analysisRunning
-        }
-    }
-
-    // MARK: - Actions (Nodes, Stability, RPC, KataGo, Logs)
+    // MARK: - Actions (Nodes, Stability, RPC, Logs)
 
     @objc private func refreshCfg() {
         Task { await store.diagnostics.refreshDiagnosticsConfig() }
@@ -1338,275 +728,6 @@ final class DiagnosticsWindowController: NSWindowController {
         let combined = "\(rpcStatusLabel.stringValue)\n\n--- Decoded Protobuf ---\n\(rpcTreeTextView.string)\n\n--- Raw Hex ---\n\(rpcRawHexTextView.string)"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(combined, forType: .string)
-    }
-
-    @objc private func autoDiscoverKataGo() {
-        kataOutputTextView.string = "正在后台扫描本机 KataGo 可执行文件与神经网络权重…"
-        Task { [weak self] in
-            guard let self else { return }
-            await self.store.settings.autoDetectLocalKataGoConfig()
-            self.loadKataGoFieldsFromStore()
-            let cfg = self.store.context.localKataGoConfig
-            let discoveredList = self.store.settings.discoveredLocalKataGoModels().map { "  • \($0.displayTitle) -> \($0.path)" }.joined(separator: "\n")
-            self.kataOutputTextView.string = """
-            ✓ 自动探测完成：
-            Binary      : \(cfg.binaryPath)
-            Main Model  : \(cfg.modelPath)
-            Human Model : \(cfg.humanModelPath.isEmpty ? "(未检测到，可手动指定 b18c384nbt-humanv0.bin.gz)" : cfg.humanModelPath)
-
-            已扫描到的本机权重列表：
-            \(discoveredList.isEmpty ? "  (无)" : discoveredList)
-            """
-        }
-    }
-
-    @objc private func saveKataGoConfig() {
-        let cfg = collectKataGoConfigFromFields()
-        Task { [weak self] in
-            guard let self else { return }
-            await self.store.settings.updateLocalKataGoConfig(cfg)
-            self.loadKataGoFieldsFromStore()
-        }
-    }
-
-    @objc private func discoveredModelSelected() {
-        let idx = kataDiscoveredModelPopup.indexOfSelectedItem - 1
-        guard idx >= 0, idx < discoveredKataModels.count else { return }
-        kataModelField.stringValue = discoveredKataModels[idx].path
-    }
-
-    @objc private func kataPresetSegmentChanged() {
-        let idx = kataPresetSegment.selectedSegment
-        let all = KataGoPerformancePreset.allCases
-        guard idx >= 0, idx < all.count else { return }
-        let preset = all[idx]
-        guard preset != .custom else { return }
-        let draft = collectKataGoConfigFromFields().applyingPreset(preset)
-        applyKataGoConfigToFields(draft)
-    }
-
-    @objc private func kataRulesSelectionChanged() {
-        guard kataAutoSyncKomiCheck.state == .on else { return }
-        let all = KataGoRuleSet.allCases
-        let idx = kataRulesPopup.indexOfSelectedItem
-        guard idx >= 0, idx < all.count else { return }
-        kataDefaultKomiField.stringValue = String(format: "%.1f", all[idx].recommendedKomi)
-    }
-
-    @objc private func kataExternalCfgCheckboxChanged() {
-        updateExternalCfgFieldEnablement()
-    }
-
-    @objc private func stopKataGoProcesses() {
-        Task { [weak self] in
-            guard let self else { return }
-            await self.store.settings.stopLocalKataGoEngines()
-            self.updateKataGoStatusBadge()
-            self.kataOutputTextView.string = "✓ 已终止后台 KataGo Analysis / GTP 子进程并释放神经网络统一内存。"
-        }
-    }
-
-    @objc private func clearKataGoEvalCacheAction() {
-        Task { [weak self] in
-            guard let self else { return }
-            await self.store.settings.clearLocalKataGoEvalCache()
-            self.kataOutputTextView.string = "✓ 已向 KataGo Analysis 发送 clear_cache 指令清空评估缓存。"
-        }
-    }
-
-    @objc private func toggleKataDiskCacheAction() {
-        store.settings.setDiskAnalysisCacheEnabled(kataDiskCacheCheck.state == .on)
-    }
-
-    @objc private func clearKataDiskCacheAction() {
-        Task { [weak self] in
-            guard let self else { return }
-            await self.store.settings.clearKataGoDiskCache()
-            self.loadKataGoFieldsFromStore()
-            self.kataOutputTextView.string = "✓ 已清空本地磁盘持久化分析缓存。"
-        }
-    }
-
-    @objc private func probeKataGoEnvironmentAction() {
-        let cfg = collectKataGoConfigFromFields()
-        kataOutputTextView.string = "正在运行 `katago version` 探测引擎版本、编译后端与 HumanSL / Eigen / Metal 兼容性…"
-        Task { [weak self] in
-            guard let self else { return }
-            if cfg != self.store.context.localKataGoConfig {
-                await self.store.settings.updateLocalKataGoConfig(cfg, silentToast: true)
-            }
-            await self.store.settings.probeLocalKataGoEnvironment()
-            await self.store.settings.refreshKataGoDiskCacheStats()
-            self.loadKataGoFieldsFromStore()
-            if let rep = self.store.settings.kataGoEnvReport {
-                let warnLine = rep.compatibilityWarning.map { "\n⚠ 兼容性警告：\($0)" } ?? "\n✓ 引擎版本与当前配置完全兼容"
-                self.kataOutputTextView.string = """
-                === 本地 KataGo 环境与硬件探测报告 ===
-                摘要     : \(rep.summaryText)
-                版本     : \(rep.versionText)
-                后端     : \(rep.compiledBackend)
-                Metal    : \(rep.supportsMetal ? "支持 Metal GPU 加速" : "非 Metal 编译版本")
-                路径     : \(rep.binaryPath)\(warnLine)
-
-                --- 原始输出 ---
-                \(rep.rawOutput)
-                """
-            } else {
-                let reason = self.store.context.toastMessage.isEmpty ? "请确认 katago 可执行文件路径有效且拥有执行权限。" : self.store.context.toastMessage
-                self.kataOutputTextView.string = "✗ \(reason)"
-            }
-        }
-    }
-
-    @objc private func runKataGoBenchmarkAction() {
-        let cfg = collectKataGoConfigFromFields()
-        kataOutputTextView.string = "正在执行 `katago benchmark` 自动搜索最优 MCTS 线程数（约需 15~35 秒，界面保持流畅可用）…"
-        Task { [weak self] in
-            guard let self else { return }
-            if cfg != self.store.context.localKataGoConfig {
-                await self.store.settings.updateLocalKataGoConfig(cfg, silentToast: true)
-            }
-            await self.store.settings.runLocalKataGoBenchmark(autoApplyRecommendedThreads: true)
-            self.loadKataGoFieldsFromStore()
-            if let bench = self.store.settings.kataGoBenchmarkResult {
-                let appliedNote = bench.recommendedSearchThreads.map {
-                    "已自动将 MCTS 搜索线程更新为 \($0) 并保存配置。"
-                } ?? "未解析出推荐线程数，保留当前线程配置。"
-                self.kataOutputTextView.string = """
-                === KataGo 自动线程基准调优完成 ===
-                \(bench.summaryText)
-                \(appliedNote)
-
-                --- Benchmark 原始输出 ---
-                \(bench.rawOutput)
-                """
-            } else {
-                self.kataOutputTextView.string = "✗ 线程基准调优未能返回结果（请检查 katago 二进制与主权重路径是否正确）。"
-            }
-        }
-    }
-
-    @objc private func previewGeneratedKataGoCfg() {
-        let draft = collectKataGoConfigFromFields()
-        let overrides = draft.parsedCustomOverrideItems()
-        let overrideDesc = overrides.isEmpty ? "(无)" : overrides.joined(separator: ", ")
-        kataOutputTextView.string = """
-        === 自动生成的 Analysis 配置 (analysis_managed.cfg) ===
-        \(draft.generateAnalysisConfigText())
-        === 自动生成的 GTP 对弈配置 (gtp_managed.cfg) ===
-        \(draft.generateGTPConfigText())
-        === 附加 CLI -override-config ===
-        \(overrideDesc)
-        """
-    }
-
-    @objc private func pickKataBinary() {
-        let panel = NSOpenPanel()
-        panel.title = "选择 katago 可执行文件"
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/opt/homebrew/bin")
-        if panel.runModal() == .OK, let url = panel.url {
-            kataBinaryField.stringValue = url.path
-        }
-    }
-
-    @objc private func pickKataModel() {
-        let panel = NSOpenPanel()
-        panel.title = "选择 KataGo 神经网络主权重 (.bin.gz / .txt.gz)"
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/opt/homebrew/share/katago")
-        if panel.runModal() == .OK, let url = panel.url {
-            kataModelField.stringValue = url.path
-        }
-    }
-
-    @objc private func pickKataHumanModel() {
-        let panel = NSOpenPanel()
-        panel.title = "选择 KataGo Human SL 拟人权重 (例如 b18c384nbt-humanv0.bin.gz)"
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/opt/homebrew/share/katago")
-        if panel.runModal() == .OK, let url = panel.url {
-            kataHumanModelField.stringValue = url.path
-        }
-    }
-
-    @objc private func clearKataHumanModel() {
-        kataHumanModelField.stringValue = ""
-        kataHumanProfilePopup.selectItem(at: 0)
-    }
-
-    @objc private func pickKataAnalysisCfg() {
-        let panel = NSOpenPanel()
-        panel.title = "选择外部 KataGo Analysis .cfg 配置文件"
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/opt/homebrew/share/katago/configs")
-        if panel.runModal() == .OK, let url = panel.url {
-            kataAnalysisCfgField.stringValue = url.path
-            kataUseExternalCfgCheck.state = .on
-            updateExternalCfgFieldEnablement()
-        }
-    }
-
-    @objc private func pickKataGTPCfg() {
-        let panel = NSOpenPanel()
-        panel.title = "选择外部 KataGo GTP .cfg 配置文件"
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/opt/homebrew/share/katago/configs")
-        if panel.runModal() == .OK, let url = panel.url {
-            kataGTPCfgField.stringValue = url.path
-            kataUseExternalCfgCheck.state = .on
-            updateExternalCfgFieldEnablement()
-        }
-    }
-
-    @objc private func runKataGoSelfTest() {
-        let cfg = collectKataGoConfigFromFields()
-        let benchVisits = DiagnosticsStore.selfTestVisits(for: cfg)
-        kataSelfTestBtn.isEnabled = false
-        kataOutputTextView.string = "正在应用配置并测试 19×19 盘面 (\(benchVisits) visits · \(cfg.computeBackend.displayName))…"
-        Task { [weak self] in
-            guard let self else { return }
-            await self.store.settings.updateLocalKataGoConfig(cfg)
-            self.loadKataGoFieldsFromStore()
-
-            do {
-                let test = try await self.store.diagnostics.runKataGoSelfTest(config: cfg)
-                let res = test.analysis
-                let warmupMs = test.warmupMilliseconds
-                let ms = test.elapsedSeconds * 1000
-                let vps = test.visitsPerSecond
-                let st = await self.store.settings.fetchLocalKataGoRuntimeStatus()
-                let stderrLines = await self.store.diagnostics.recentKataGoOutput()
-                let topStr = res.candidates.prefix(cfg.maxCandidateCount).map { c in
-                    String(format: "#%d %-4@  胜率 %.1f%%  目差 %+.1f  (%d visits)  PV: %@",
-                           c.rank, c.coordLabel(boardSize: 19) as NSString, c.winRatePercent, c.scoreLead, c.visits,
-                           c.pv.prefix(min(8, cfg.pvMaxLength)).joined(separator: "→"))
-                }.joined(separator: "\n")
-
-                self.kataOutputTextView.string = """
-                ✓ 本地 KataGo 19×19 基准自检通过
-                进程状态 : \(st.summaryBadgeText) ｜ 权重: \(st.modelName) ｜ 后端: \(cfg.computeBackend.displayName)
-                首次预热 : \(String(format: "%.0f", warmupMs)) ms ｜ 稳态推理: \(res.rootVisits) visits 耗时 \(String(format: "%.0f", ms)) ms（约 \(String(format: "%.1f", vps)) visits/s）
-                局势摘要 : \(res.summaryText)
-
-                --- 候选推荐选点（最多 \(cfg.maxCandidateCount) 个，最低访问占比 \(String(format: "%.1f%%", cfg.minCandidateVisitRatio * 100))）---
-                \(topStr)
-
-                --- 引擎进程输出 (stderr) ---
-                \(stderrLines.joined(separator: "\n"))
-                """
-            } catch {
-                let stderrLines = await self.store.diagnostics.recentKataGoOutput()
-                self.kataOutputTextView.string = """
-                ✗ 自检失败：\(error.localizedDescription)
-
-                --- 引擎进程输出 (stderr) ---
-                \(stderrLines.joined(separator: "\n"))
-                """
-            }
-            self.kataSelfTestBtn.isEnabled = true
-            self.updateKataGoStatusBadge()
-        }
     }
 
     @objc private func reloadLiveLog() {

@@ -137,14 +137,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
-        // 2. File Menu (SGF Open / Export / Send to Archive)
+        // 2. File Menu (SGF Open / Export / Send to Review Room / Close Room)
         let fileMenuItem = NSMenuItem()
         let fileMenu = NSMenu(title: "文件")
         fileMenu.addItem(withTitle: "打开本地 SGF 棋谱…", action: #selector(openLocalSGF), keyEquivalent: "o")
         fileMenu.addItem(withTitle: "导出当前 SGF 棋谱…", action: #selector(exportCurrentSGF), keyEquivalent: "s")
         fileMenu.addItem(withTitle: "导出含 AI 评注 SGF…", action: #selector(exportAnnotatedSGF), keyEquivalent: "S")
         fileMenu.addItem(.separator())
-        fileMenu.addItem(withTitle: "将当前棋盘转入 AI 复盘", action: #selector(sendBoardToArchive), keyEquivalent: "r")
+        fileMenu.addItem(withTitle: "将当前棋盘转入复盘房间", action: #selector(sendBoardToArchive), keyEquivalent: "r")
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "关闭当前房间", action: #selector(closeActiveRoomMenu), keyEquivalent: "w")
         fileMenuItem.submenu = fileMenu
         mainMenu.addItem(fileMenuItem)
 
@@ -161,17 +163,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
-        // 4. View / Workspace Menu (⌘1 - ⌘4 + Themes + Coordinates + Sound)
+        // 4. View / Rooms Menu (⌘1 棋室大厅 + 快捷进入房间 + Themes + Coordinates + Sound)
         let viewMenuItem = NSMenuItem()
-        let viewMenu = NSMenu(title: "视图")
-        for ws in AppWorkspace.allCases {
-            let item = NSMenuItem(title: ws.title, action: #selector(switchWorkspaceMenu(_:)), keyEquivalent: "\(ws.rawValue + 1)")
-            item.tag = ws.rawValue
-            viewMenu.addItem(item)
-        }
+        let viewMenu = NSMenu(title: "房间与视图")
+        viewMenu.addItem(withTitle: "棋室大厅", action: #selector(selectLobbyMenu), keyEquivalent: "1")
+        viewMenu.addItem(withTitle: "进入人机对弈房间", action: #selector(enterLocalAIRoomMenu), keyEquivalent: "2")
+        viewMenu.addItem(withTitle: "进入自由摆棋房间", action: #selector(enterLocalSandboxRoomMenu), keyEquivalent: "3")
+        viewMenu.addItem(withTitle: "进入棋谱复盘房间", action: #selector(enterReviewRoomMenu), keyEquivalent: "4")
         viewMenu.addItem(.separator())
-        let sidebarItem = NSMenuItem(title: "切换侧边栏（专注模式）", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "\\")
-        viewMenu.addItem(sidebarItem)
         viewMenu.addItem(withTitle: "显示 / 隐藏手数", action: #selector(toggleMoveNumbersMenu), keyEquivalent: "n")
         viewMenu.addItem(withTitle: "静音 / 开启落子音效", action: #selector(toggleSoundMenu), keyEquivalent: "M")
 
@@ -205,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toolsMenu.addItem(withTitle: "AI 切磋 / 好友约战…", action: #selector(openChallenge), keyEquivalent: "k")
         toolsMenu.addItem(.separator())
         toolsMenu.addItem(withTitle: "FGW 实时抓包监视器…", action: #selector(openPacketSniffer), keyEquivalent: "p")
-        toolsMenu.addItem(withTitle: "本地 KataGo 引擎配置…", action: #selector(openKataGoSettings), keyEquivalent: "")
+        toolsMenu.addItem(withTitle: "KataGo 引擎与模型管理…", action: #selector(openKataGoCenter), keyEquivalent: "")
         toolsMenu.addItem(withTitle: "网络诊断与通用 RPC 调试台…", action: #selector(openDiagnostics), keyEquivalent: "d")
         toolsMenuItem.submenu = toolsMenu
         mainMenu.addItem(toolsMenuItem)
@@ -250,10 +249,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.sendCurrentPlayBoardToArchive()
     }
 
-    @objc private func switchWorkspaceMenu(_ sender: NSMenuItem) {
-        if let ws = AppWorkspace(rawValue: sender.tag) {
-            mainWindowController?.selectWorkspace(ws)
-        }
+    @objc private func closeActiveRoomMenu() {
+        mainWindowController?.closeCurrentRoomOrWindow(nil)
+    }
+
+    @objc private func selectLobbyMenu() {
+        mainWindowController?.selectLobby()
+    }
+
+    @objc private func enterLocalAIRoomMenu() {
+        let mode: LocalGTPOpponentMode = (store.play.localGTPMode == .off) ? .aiWhite : store.play.localGTPMode
+        mainWindowController?.enterLocalPlayRoom(opponentMode: mode)
+    }
+
+    @objc private func enterLocalSandboxRoomMenu() {
+        mainWindowController?.enterLocalPlayRoom(opponentMode: .off)
+    }
+
+    @objc private func enterReviewRoomMenu() {
+        mainWindowController?.openOrFocusReviewRoom()
     }
 
     @objc private func toggleMoveNumbersMenu() {
@@ -281,14 +295,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openDiagnostics() {
-        mainWindowController?.showDiagnosticsWindow(initialTab: 0)
+        mainWindowController?.showDiagnosticsWindow(initialTab: DiagnosticsTab.nodes.rawValue)
     }
 
     @objc private func openPacketSniffer() {
-        mainWindowController?.showDiagnosticsWindow(initialTab: 1)
+        mainWindowController?.showDiagnosticsWindow(initialTab: DiagnosticsTab.sniffer.rawValue)
     }
 
-    @objc private func openKataGoSettings() {
-        mainWindowController?.showDiagnosticsWindow(initialTab: 3)
+    @objc private func openKataGoCenter() {
+        mainWindowController?.showKataGoConfigWindow()
     }
 }

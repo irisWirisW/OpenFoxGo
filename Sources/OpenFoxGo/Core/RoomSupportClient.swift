@@ -1,18 +1,49 @@
 import YehuGoKit
 
+struct RoomSupportContext: Equatable, Sendable {
+    var blackUID: Int64 = 0
+    var whiteUID: Int64 = 0
+    var localNickname: String = ""
+    var isStageEnded: Bool = false
+    var uidOverride: Int64 = 0
+    var sessionTokenOverride: String = ""
+}
+
 @MainActor
 struct RoomSupportClient {
     var fetch: (BetGameKey, Int32) async throws -> SupportBetInfoResponse
     var place: (BetGameKey, Int32, Int64, Int64) async throws -> SupportBetResponse
     var share: (GameRoomKey, BroadcastServerNode) async throws -> GetShareRoomInfoResponse
 
-    init(sdk: YehuGoSDK) {
+    init(
+        sdk: YehuGoSDK,
+        resolveContext: @escaping @MainActor () -> RoomSupportContext = { RoomSupportContext() }
+    ) {
         fetch = { key, stage in
-            try await sdk.interaction.fetchSupportBetInfo(roomKey: key.roomKey, gameNo: key.gameNo, stage: stage)
+            let ctx = resolveContext()
+            return try await sdk.interaction.fetchSupportBetInfo(
+                roomKey: key.roomKey,
+                gameNo: key.gameNo,
+                stage: stage,
+                blackUID: ctx.blackUID,
+                whiteUID: ctx.whiteUID,
+                localNickname: ctx.localNickname,
+                isStageEnded: ctx.isStageEnded,
+                uidOverride: ctx.uidOverride,
+                sessionTokenOverride: ctx.sessionTokenOverride
+            )
         }
         place = { key, stage, uid, money in
-            try await sdk.interaction.placeSupportBet(
-                roomKey: key.roomKey, gameNo: key.gameNo, stage: stage, targetUID: uid, money: money
+            let ctx = resolveContext()
+            return try await sdk.interaction.placeSupportBet(
+                roomKey: key.roomKey,
+                gameNo: key.gameNo,
+                stage: stage,
+                targetUID: uid,
+                money: money,
+                bettorName: ctx.localNickname,
+                uidOverride: ctx.uidOverride,
+                sessionTokenOverride: ctx.sessionTokenOverride
             )
         }
         share = { key, server in
@@ -43,9 +74,9 @@ extension BetGameKey {
 
 extension SupportBetInfoResponse {
     var currentStage: Int32? {
-        if let state = stageSupportState, state.stage > 0 { return state.stage }
+        if let state = stageSupportState, state.stage >= 0 { return state.stage }
         let stages = stageBetSides.compactMap { $0.stageSummary?.stage } + playerStageSides.map(\.stage)
-        let unique = Set(stages.filter { $0 > 0 })
+        let unique = Set(stages.filter { $0 >= 0 })
         return unique.count == 1 ? unique.first : nil
     }
 }

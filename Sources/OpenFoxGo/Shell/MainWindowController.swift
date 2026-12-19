@@ -13,21 +13,26 @@ private extension NSToolbarItem.Identifier {
     static let diagnostics = NSToolbarItem.Identifier("openfoxgo.toolbar.diagnostics")
 }
 
-/// Main native macOS window hosting `NSSplitViewController` (Sidebar + 3 Workspaces),
+/// Main native macOS window hosting Scheme A:
+/// Top Multi-Tab Room Bar (`[棋室大厅]` + dynamic closable room tabs),
+/// unified Go Hall (`LobbyViewController`) + unified Room hosts (`PlayViewController` / `ArchiveViewController`),
 /// unified `NSToolbar`, transient toast banner, and modal sheet presentation.
 @MainActor
 final class MainWindowController: NSWindowController {
     let store: AppStore
     private var cancellables = Set<AnyCancellable>()
 
-    private let splitController = NSSplitViewController()
-    private var sidebarVC: SidebarViewController!
+    private let shellVC = NSViewController()
+    private let roomTabBar = RoomTabBarView()
     private let contentHostVC = NSViewController()
-    private var workspaceControllers: [AppWorkspace: NSViewController] = [:]
-    private var activeWorkspace: AppWorkspace = .play
+
+    private var lobbyVC: LobbyViewController!
+    private var boardRoomVC: PlayViewController!
+    private var reviewRoomVC: ArchiveViewController!
+    private weak var currentDisplayedVC: NSViewController?
 
     // Toolbar views & items
-    private let toolbarStatusPill = PillBadge(text: "离线摆棋", color: StudioTheme.secondaryText)
+    private let toolbarStatusPill = PillBadge(text: "离线大厅", color: StudioTheme.secondaryText)
     private var soundToolbarItem: NSToolbarItem?
     private let toolbarAppearanceMenu = NSMenu()
     private let accountItem = NSMenuToolbarItem(itemIdentifier: .accountAction)
@@ -39,18 +44,19 @@ final class MainWindowController: NSWindowController {
 
     private var diagnosticsWindowController: DiagnosticsWindowController?
     private var settingsWindowController: SettingsWindowController?
+    private var kataGoConfigWindowController: KataGoConfigWindowController?
 
     init(store: AppStore) {
         self.store = store
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+            contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "OpenFoxGo"
-        window.subtitle = "对弈与观战"
+        window.subtitle = "棋室大厅"
         window.minSize = NSSize(width: 1080, height: 700)
         window.toolbarStyle = .unified
 
@@ -64,52 +70,81 @@ final class MainWindowController: NSWindowController {
         store.context.onOpenSettingsTab = { [weak self] tabIdx in
             self?.showSettingsWindow(initialTab: SettingsTab(rawValue: tabIdx))
         }
-        setupSplitArchitecture()
+        store.context.onOpenModelManager = { [weak self] in
+            self?.showKataGoConfigWindow(initialTab: .models)
+        }
+        store.context.onOpenKataGoConfig = { [weak self] in
+            self?.showKataGoConfigWindow(initialTab: nil)
+        }
+        setupRoomShellArchitecture()
         setupToolbar()
         setupToastOverlay()
         bindStore()
-        selectWorkspace(.play)
-        window.setContentSize(NSSize(width: 1280, height: 820))
+        syncRoomNavigationAndTabs()
+        window.setContentSize(NSSize(width: 1320, height: 840))
         window.center()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private func setupSplitArchitecture() {
-        sidebarVC = SidebarViewController(
-            store: store,
-            onSelectWorkspace: { [weak self] ws in self?.selectWorkspace(ws) },
-            onOpenAccountOrLogin: { [weak self] in self?.presentAccountOrLoginSheet() },
-            onOpenSettings: { [weak self] in self?.showSettingsWindow() },
-            onOpenUpdates: { [weak self] in self?.presentUpdateSheet(triggerCheck: false) }
-        )
-
+    private func setupRoomShellArchitecture() {
+        let rootView = NSView()
+        shellVC.view = rootView
         contentHostVC.view = NSView()
 
-        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarVC)
-        sidebarItem.minimumThickness = 200
-        sidebarItem.maximumThickness = 240
-        sidebarItem.canCollapse = true
+        roomTabBar.onSelectLobby = { [weak self] in
+            self?.store.rooms.selectLobby()
+        }
+        roomTabBar.onSelectRoom = { [weak self] roomID in
+            self?.store.rooms.selectRoom(id: roomID)
+        }
+        roomTabBar.onCloseRoom = { [weak self] roomID in
+            self?.store.rooms.closeRoom(id: roomID)
+        }
+        roomTabBar.onNewLocalAIRoom = { [weak self] mode in
+            self?.store.rooms.enterLocalPlayRoom(opponentMode: mode)
+        }
+        roomTabBar.onOpenLocalSGFRoom = { [weak self] in
+            self?.promptOpenSGFFile()
+        }
+        roomTabBar.onOpenPhotoImportRoom = { [weak self] in
+            self?.openPhotoImportInReviewRoom()
+        }
+        roomTabBar.onOpenUpdates = { [weak self] in
+            self?.presentUpdateSheet(triggerCheck: false)
+        }
 
-        let contentItem = NSSplitViewItem(viewController: contentHostVC)
-        contentItem.minimumThickness = 780
-        contentItem.titlebarSeparatorStyle = .automatic
+        shellVC.addChild(contentHostVC)
+        rootView.addAutoLayoutSubview(roomTabBar)
+        rootView.addAutoLayoutSubview(contentHostVC.view)
 
-        splitController.addSplitViewItem(sidebarItem)
-        splitController.addSplitViewItem(contentItem)
-        window?.contentViewController = splitController
+        NSLayoutConstraint.activate([
+            roomTabBar.topAnchor.constraint(equalTo: rootView.safeAreaLayoutGuide.topAnchor),
+            roomTabBar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            roomTabBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
 
-        // Instantiate the 3 clean workspaces
-        workspaceControllers[.play] = PlayViewController(
+            contentHostVC.view.topAnchor.constraint(equalTo: roomTabBar.bottomAnchor),
+            contentHostVC.view.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            contentHostVC.view.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            contentHostVC.view.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+        ])
+
+        window?.contentViewController = shellVC
+
+        // Instantiate the unified Lobby + unified Room views
+        lobbyVC = LobbyViewController(
             store: store,
             onOpenLogin: { [weak self] in self?.presentLoginSheet() },
             onOpenChallengeSheet: { [weak self] in self?.presentChallengeSheet() }
         )
-        workspaceControllers[.archive] = ArchiveViewController(store: store)
-        workspaceControllers[.community] = CommunityViewController(
-            store: store,
-            onOpenLogin: { [weak self] in self?.presentLoginSheet() }
-        )
+        boardRoomVC = PlayViewController(store: store)
+        reviewRoomVC = ArchiveViewController(store: store)
+    }
+
+    private func openPhotoImportInReviewRoom() {
+        store.rooms.focusOrCreateReviewRoom()
+        syncRoomNavigationAndTabs()
+        reviewRoomVC.triggerPhotoImport()
     }
 
     private func setupToolbar() {
@@ -181,13 +216,20 @@ final class MainWindowController: NSWindowController {
 
     private func bindStore() {
         store.didChange
-            .filter { $0 == .auth || $0 == .accountInbox || $0 == .toast || $0 == .liveGame || $0 == .diagnostics || $0 == .settings }
+            .filter {
+                $0 == .auth || $0 == .accountInbox || $0 == .toast || $0 == .liveGame
+                    || $0 == .diagnostics || $0 == .settings || $0 == .rooms || $0 == .community || $0 == .updates || $0 == .archive
+            }
             .sink { [weak self] domain in
                 guard let self else { return }
-                if domain == .toast {
+                switch domain {
+                case .toast:
                     self.presentToast(self.store.context.toastMessage, isError: self.store.context.toastIsError)
-                } else {
+                case .rooms, .updates, .community, .archive:
+                    self.syncRoomNavigationAndTabs()
+                default:
                     self.refreshToolbarState()
+                    self.syncRoomNavigationAndTabs()
                 }
             }
             .store(in: &cancellables)
@@ -203,7 +245,7 @@ final class MainWindowController: NSWindowController {
             toolbarStatusPill.configure(text: text, color: StudioTheme.amber)
         } else {
             let kataTag = store.context.localKataGoConfig.isReadyForAnalysis ? " · KataGo 就绪" : ""
-            toolbarStatusPill.configure(text: "离线摆棋\(kataTag)", color: StudioTheme.secondaryText)
+            toolbarStatusPill.configure(text: "离线大厅\(kataTag)", color: StudioTheme.secondaryText)
         }
         let connected = store.context.isConnectedFGW
         let name = store.isChangingAccount ? "连接中" : (connected ? store.context.myNickname : "登录")
@@ -219,21 +261,108 @@ final class MainWindowController: NSWindowController {
         rebuildAppearancePullDown()
     }
 
-    // MARK: - Workspace Navigation
+    // MARK: - Unified Lobby & Room Navigation
+
+    private func syncRoomNavigationAndTabs() {
+        let unreadDM = store.community.privateUnreadCounts.values.reduce(0, +)
+        let onlineTotal = max(Int(store.community.lobbyOnlineTotalCount), store.community.lobbyOnlineUsers.count)
+        let lobbyBadgeText: String?
+        let lobbyBadgeColor: NSColor
+        if unreadDM > 0 {
+            lobbyBadgeText = "\(unreadDM)私信"
+            lobbyBadgeColor = StudioTheme.vermilion
+        } else if store.context.isConnectedFGW && onlineTotal > 0 {
+            lobbyBadgeText = "\(onlineTotal)人"
+            lobbyBadgeColor = StudioTheme.jade
+        } else {
+            lobbyBadgeText = nil
+            lobbyBadgeColor = StudioTheme.jade
+        }
+
+        roomTabBar.render(
+            activeTarget: store.rooms.activeTarget,
+            rooms: store.rooms.openRooms,
+            lobbyBadgeText: lobbyBadgeText,
+            lobbyBadgeColor: lobbyBadgeColor,
+            availableUpdateVersion: store.updates.availableRelease?.tagName
+        )
+
+        let targetVC: NSViewController
+        let subtitle: String
+        switch store.rooms.activeTarget {
+        case .lobby:
+            targetVC = lobbyVC
+            subtitle = "棋室大厅"
+        case .room:
+            if let activeRoom = store.rooms.activeRoom {
+                subtitle = activeRoom.title
+                switch activeRoom.kind {
+                case .liveMatch, .spectate, .localPlay:
+                    targetVC = boardRoomVC
+                case .review:
+                    targetVC = reviewRoomVC
+                }
+            } else {
+                targetVC = lobbyVC
+                subtitle = "棋室大厅"
+            }
+        }
+
+        window?.subtitle = subtitle
+        if currentDisplayedVC !== targetVC {
+            for child in contentHostVC.children {
+                child.view.removeFromSuperview()
+                child.removeFromParent()
+            }
+            contentHostVC.addChild(targetVC)
+            contentHostVC.view.addSubview(targetVC.view, positioned: .below, relativeTo: toastCard)
+            targetVC.view.pinEdges(to: contentHostVC.view)
+            currentDisplayedVC = targetVC
+        }
+    }
 
     func selectWorkspace(_ workspace: AppWorkspace) {
-        activeWorkspace = workspace
-        sidebarVC.selectedWorkspace = workspace
-        window?.subtitle = workspace.title
-
-        for child in contentHostVC.children {
-            child.view.removeFromSuperview()
-            child.removeFromParent()
+        switch workspace {
+        case .play:
+            if let existing = store.rooms.openRooms.first(where: {
+                switch $0.kind {
+                case .liveMatch, .spectate, .localPlay: return true
+                case .review: return false
+                }
+            }) {
+                store.rooms.selectRoom(id: existing.id)
+            } else {
+                store.rooms.selectLobby()
+            }
+        case .archive:
+            store.rooms.focusOrCreateReviewRoom()
+        case .community:
+            store.rooms.selectLobby()
         }
-        guard let targetVC = workspaceControllers[workspace] else { return }
-        contentHostVC.addChild(targetVC)
-        contentHostVC.view.addSubview(targetVC.view, positioned: .below, relativeTo: toastCard)
-        targetVC.view.pinEdgesToSafeArea(of: contentHostVC.view)
+        syncRoomNavigationAndTabs()
+    }
+
+    func selectLobby() {
+        store.rooms.selectLobby()
+        syncRoomNavigationAndTabs()
+    }
+
+    func enterLocalPlayRoom(opponentMode: LocalGTPOpponentMode) {
+        store.rooms.enterLocalPlayRoom(opponentMode: opponentMode)
+        syncRoomNavigationAndTabs()
+    }
+
+    func openOrFocusReviewRoom() {
+        store.rooms.focusOrCreateReviewRoom()
+        syncRoomNavigationAndTabs()
+    }
+
+    func closeCurrentRoomOrWindow(_ sender: Any?) {
+        if store.rooms.activeTarget != .lobby {
+            store.rooms.closeActiveRoomOrReturnLobby()
+        } else {
+            window?.performClose(sender)
+        }
     }
 
     // MARK: - Modals & Utility Windows
@@ -308,6 +437,19 @@ final class MainWindowController: NSWindowController {
         settingsWindowController?.window?.makeKeyAndOrderFront(nil)
     }
 
+    func showKataGoConfigWindow(initialTab: KataGoCenterTab? = nil) {
+        if kataGoConfigWindowController == nil {
+            kataGoConfigWindowController = KataGoConfigWindowController(
+                store: store,
+                initialTab: initialTab ?? .models
+            )
+        } else if let initialTab {
+            kataGoConfigWindowController?.selectTab(initialTab)
+        }
+        kataGoConfigWindowController?.showWindow(nil)
+        kataGoConfigWindowController?.window?.makeKeyAndOrderFront(nil)
+    }
+
     func promptOpenSGFFile() {
         let panel = NSOpenPanel()
         panel.title = "打开本地 SGF 棋谱"
@@ -328,8 +470,9 @@ final class MainWindowController: NSWindowController {
         if let sgfType = UTType(filenameExtension: "sgf") {
             panel.allowedContentTypes = [sgfType]
         }
+        let isReviewRoomActive = (store.rooms.activeRoom?.kind == .review)
         let defaultName: String
-        if activeWorkspace == .archive, let sgf = store.archive.activeSGF {
+        if isReviewRoomActive, let sgf = store.archive.activeSGF {
             let pb = sgf.blackPlayer.isEmpty ? "Black" : sgf.blackPlayer
             let pw = sgf.whitePlayer.isEmpty ? "White" : sgf.whitePlayer
             defaultName = "\(pb)_vs_\(pw).sgf"
@@ -340,7 +483,7 @@ final class MainWindowController: NSWindowController {
         panel.nameFieldStringValue = defaultName.replacingOccurrences(of: "/", with: "_")
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                if activeWorkspace == .archive {
+                if isReviewRoomActive {
                     try store.exportArchiveSGF(to: url)
                 } else {
                     try store.play.exportPlayBoardSGF(to: url)
@@ -504,7 +647,7 @@ extension MainWindowController: NSMenuItemValidation {
     private var canUndoBoardMove: Bool {
         guard let window, window.isKeyWindow, window.attachedSheet == nil,
               !(window.firstResponder is NSText), !(window.firstResponder is NSTextField) else { return false }
-        return activeWorkspace == .play && store.play.canUndoSandboxMove
+        return store.rooms.activeRoom?.kind == .localPlay && store.play.canUndoSandboxMove
     }
 
     @objc func undoEditOrMove(_ sender: Any?) {
@@ -525,11 +668,11 @@ extension MainWindowController: NSMenuItemValidation {
 
 extension MainWindowController: NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .flexibleSpace, .connectionStatus, .boardAppearance, .soundToggle, .accountAction, .settings, .diagnostics]
+        [.flexibleSpace, .connectionStatus, .boardAppearance, .soundToggle, .accountAction, .settings, .diagnostics]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .flexibleSpace, .connectionStatus, .boardAppearance, .soundToggle, .accountAction, .settings, .diagnostics]
+        [.flexibleSpace, .connectionStatus, .boardAppearance, .soundToggle, .accountAction, .settings, .diagnostics]
     }
 
     func toolbar(
@@ -584,7 +727,7 @@ extension MainWindowController: NSToolbarDelegate {
             item.target = self
             item.action = #selector(handleToolbarDiagnostics)
             item.isBordered = true
-            item.toolTip = "协议抓包、KataGo 引擎与网络诊断 (⌘D)"
+            item.toolTip = "协议抓包、RPC 调试、日志与网络诊断 (⌘D)"
             item.label = "工程诊断"
             return item
         default:
