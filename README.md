@@ -16,7 +16,38 @@
   <a href="README.zh-CN.md">
     <img src="https://img.shields.io/badge/%F0%9F%8C%90_Translate-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-0A84FF?style=for-the-badge" alt="简体中文 README">
   </a>
+  <a href="https://github.com/irisWirisW/OpenFoxGo/issues/new">
+    <img src="https://img.shields.io/badge/%E2%9D%A4%EF%B8%8F_Support-Sponsor_AI_Tokens-FF2D55?style=for-the-badge" alt="Sponsor AI Tokens">
+  </a>
 </p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/play-spectate-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/play-spectate-light.png">
+    <img alt="OpenFoxGo Live Play & Broadcast Spectating on macOS 26" src="docs/images/play-spectate-dark.png" width="900">
+  </picture>
+</p>
+
+> [!IMPORTANT]
+> ### 💖 Seeking AI / LLM Token & API Quota Sponsorship
+> Rapid iteration, UI polishing, and ongoing maintenance of **OpenFoxGo** consume a substantial amount of AI coding model tokens. If you enjoy using this native macOS client, **sponsorships or donations of AI / LLM API tokens and compute credits** are deeply appreciated to help keep development moving fast!
+> - **How to Reach Out**: Visit **[`@irisWirisW`](https://github.com/irisWirisW)** on GitHub or open a **[GitHub Issue](https://github.com/irisWirisW/OpenFoxGo/issues/new)** to coordinate (*please do not paste plaintext API keys directly in a public issue*).
+
+## Screenshots
+
+| Cloud Archives & Post-Game KataGo Analysis | Leaderboard & Player Profiles |
+| :---: | :---: |
+| <img alt="Cloud Archives & Local KataGo Review" src="docs/images/archive-katago-dark.png"> | <img alt="Popularity Leaderboard & Player Profile" src="docs/images/community-leaderboard-dark.png"> |
+
+<details>
+<summary>View Light & Dark Appearance Comparison</summary>
+
+| Light Mode (`macOS 26 Liquid Glass`) | Dark Mode (`macOS 26 Liquid Glass`) |
+| :---: | :---: |
+| <img alt="OpenFoxGo Light Appearance" src="docs/images/play-spectate-light.png"> | <img alt="OpenFoxGo Dark Appearance" src="docs/images/play-spectate-dark.png"> |
+
+</details>
 
 ## Features
 
@@ -74,7 +105,7 @@ swift test --parallel
 
 - **Intel (`x86_64`) Builds**: The project links `Frameworks/YehuGoKit-arm64.xcframework` by default. To build on or target Intel Macs, run `YEHUGOKIT_ARCH=x86_64 swift build --arch x86_64` (or change `defaultFrameworkArch` to `"x86_64"` in `Package.swift`).
 - **Developer ID Signing & Notarization in GitHub Actions (Optional)**: The Release workflow works out of the box using ad-hoc signing with zero Secrets required. If you have a paid Apple Developer account, configure the repository Secrets documented in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) to enable automatic Developer ID signing and Apple notarization.
-- **Architecture & Contributing**: See the **[Development & Architecture Guide](docs/DEVELOPMENT.md)** and **[Contributing Guidelines](CONTRIBUTING.md)**.
+- **Architecture, SDK & Contributing**: See the **[Development & Architecture Guide](docs/DEVELOPMENT.md)**, **[YehuGoKit Framework Guide](docs/YEHUGOKIT_SDK.md)**, and **[Contributing Guidelines](CONTRIBUTING.md)**.
 
 ## License & Disclaimer
 

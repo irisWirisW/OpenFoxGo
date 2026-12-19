@@ -512,7 +512,7 @@ final class CommunityViewController: NSViewController {
                 let badge = NSView()
                 badge.wantsLayer = true
                 badge.layer?.cornerRadius = 5
-                let isWin = (ch == "1" || ch == "W" || ch == "w")
+                let isWin = (ch == "+" || ch == "1" || ch == "W" || ch == "w")
                 badge.layer?.backgroundColor = (isWin ? StudioTheme.jade : StudioTheme.vermilion).withAlphaComponent(0.18).cgColor
                 let lbl = UIFactory.label(isWin ? "胜" : "负", size: 11, weight: .bold, color: isWin ? StudioTheme.jade : StudioTheme.vermilion)
                 badge.addAutoLayoutSubview(lbl)

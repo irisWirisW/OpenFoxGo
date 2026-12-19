@@ -10,7 +10,7 @@ final class SpectateStore {
     private var supportRequest: UUID?
     private var summaryRequest: UUID?
     var isRequestingSupport: Bool { supportRequest != nil }
-    private let support: RoomSupportClient
+    private var support: RoomSupportClient
     var latestVoteInfo: VoteInfoResponse?
     var availableMagicEmojis: [MagicEmojiItem] = []
     var availableBoardSkins: [GoSkinInfo] = []
@@ -37,11 +37,23 @@ final class SpectateStore {
     var roomChatMessages: [RoomChatMessage] = []
     var roomChatPlayerCount: Int32 = 0
 
+    // Lobby Public Chat (`OLD_CHAT_IP:8010`, `roomID == 0`)
+    var isLobbyChatConnected: Bool = false
+    var lobbyChatMessages: [RoomChatMessage] = []
+
     private var spectateRequestGeneration: UInt64 = 0
     private var inFlightSpectateRoomID: String?
     private var roomChatHeartbeatTask: Task<Void, Never>?
     private var pcChatObserverTask: Task<Void, Never>?
     private var cachedOldChatNodes: [DynamicServerNode] = []
+    private struct CachedRoomChatSnapshot {
+        var roomKey: GameRoomKey
+        var messages: [RoomChatMessage]
+        var lastAccessedAt: Date
+    }
+
+    private static let maxCachedChatRooms = 16
+    private var roomChatCache: [CachedRoomChatSnapshot] = []
     private var roomChatJoinGeneration: UInt64 = 0
     private var roomUsersHeartbeatTask: Task<Void, Never>?
     private var broadcastHeartbeatTask: Task<Void, Never>?
@@ -55,6 +67,11 @@ final class SpectateStore {
         self.context = context
         self.play = play
         self.support = support ?? RoomSupportClient(sdk: context.sdk)
+        if support == nil {
+            self.support = RoomSupportClient(sdk: context.sdk) { [weak self] in
+                self?.makeSupportContext() ?? RoomSupportContext()
+            }
+        }
     }
 
     deinit {
@@ -92,7 +109,10 @@ final class SpectateStore {
         roomChatPlayerCount = 0
         activeChatNode = nil
         activePCChatRoomKey = nil
+        isLobbyChatConnected = false
         roomChatMessages = []
+        lobbyChatMessages = []
+        roomChatCache.removeAll()
         roomSpectators = []
     }
 
@@ -100,8 +120,30 @@ final class SpectateStore {
         invalidateRoomRequests()
         let previous = activeSpectatingRoom
         activeSpectatingRoom = nil
-        await leaveRoomChatAndUsers(roomKey: play.liveSnapshot?.roomKey)
+        await leaveRoomChatAndUsers(roomKey: play.liveSnapshot?.roomKey ?? previous?.roomKey)
         if let previous { try? await context.sdk.broadcast.leaveRoom(previous) }
+    }
+
+    func routePCChatBroadcastMessage(_ pcMsg: PCChatBroadcastMessage) {
+        if pcMsg.roomID == 0 {
+            if let msg = pcMsg.toRoomChatMessage() {
+                lobbyChatMessages.append(msg)
+                if lobbyChatMessages.count > 200 {
+                    lobbyChatMessages.removeFirst()
+                }
+                context.notify(.chat)
+            }
+            return
+        }
+        guard let curKey = activePCChatRoomKey,
+              pcMsg.roomID == curKey.roomID else { return }
+        if let msg = pcMsg.toRoomChatMessage(activeRoomKey: curKey) {
+            roomChatMessages.append(msg)
+            if roomChatMessages.count > 200 {
+                roomChatMessages.removeFirst()
+            }
+            context.notify(.chat)
+        }
     }
 
     func startPCChatObserver() {
@@ -115,24 +157,54 @@ final class SpectateStore {
                 case .connected(let host, let port):
                     self.context.appendLog("PC 聊天服 TCP 已连接 \(host):\(port)")
                 case .loggedIn(let resp):
+                    self.isLobbyChatConnected = resp.isSuccess
                     self.context.appendLog("PC 聊天服登录成功 uid=\(resp.userID) ret=\(resp.verifyResult)")
+                    self.context.notify(.chat)
                 case .message(let pcMsg):
-                    guard let curKey = self.activePCChatRoomKey,
-                          pcMsg.roomID == curKey.roomID else { continue }
-                    if let msg = pcMsg.toRoomChatMessage(activeRoomKey: curKey) {
-                        self.roomChatMessages.append(msg)
-                        if self.roomChatMessages.count > 200 {
-                            self.roomChatMessages.removeFirst()
-                        }
+                    self.routePCChatBroadcastMessage(pcMsg)
+                case .branchMessage(let branch):
+                    let chatMsg = branch.toRoomChatMessage(activeRoomKey: branch.roomID == 0 ? nil : self.activePCChatRoomKey)
+                    if branch.roomID == 0 {
+                        self.lobbyChatMessages.append(chatMsg)
+                        if self.lobbyChatMessages.count > 200 { self.lobbyChatMessages.removeFirst() }
+                        self.context.notify(.chat)
+                    } else if let curKey = self.activePCChatRoomKey, branch.roomID == curKey.roomID {
+                        self.roomChatMessages.append(chatMsg)
+                        if self.roomChatMessages.count > 200 { self.roomChatMessages.removeFirst() }
                         self.context.notify(.chat)
                     }
+                case .gmPunish(let punish):
+                    self.context.appendLog("PC 聊天室管理通知：\(punish.summaryText)")
+                    if punish.punishUID == self.context.myUID && self.context.myUID > 0 {
+                        self.context.showToast(punish.summaryText, isError: true)
+                    }
+                    let notice = RoomChatMessage(
+                        senderUID: 0,
+                        senderName: "系统",
+                        grade: 0,
+                        content: punish.summaryText,
+                        roomKey: punish.roomNo == 0 ? nil : self.activePCChatRoomKey
+                    )
+                    if punish.roomNo == 0 {
+                        self.lobbyChatMessages.append(notice)
+                        if self.lobbyChatMessages.count > 200 { self.lobbyChatMessages.removeFirst() }
+                        self.context.notify(.chat)
+                    } else if let curKey = self.activePCChatRoomKey, punish.roomNo == curKey.roomID {
+                        self.roomChatMessages.append(notice)
+                        if self.roomChatMessages.count > 200 { self.roomChatMessages.removeFirst() }
+                        self.context.notify(.chat)
+                    }
+                case .allPeopleCount(let counts):
+                    self.context.appendLog("PC/移动端聊天服总在线：\(counts.totalCount)（PC \(counts.pcPeopleCount) / 移动 \(counts.mobilePeopleCount)）")
                 case .sendResult(let resp):
                     if !resp.isSuccess {
                         self.context.appendLog("PC 聊天发送返回 ret=\(resp.retCode) muteRemain=\(resp.jinYanRemainTime)s")
                     }
                 case .disconnected(let reason):
-                    if self.activePCChatRoomKey != nil {
-                        self.activePCChatRoomKey = nil
+                    let hadState = self.activePCChatRoomKey != nil || self.isLobbyChatConnected
+                    self.activePCChatRoomKey = nil
+                    self.isLobbyChatConnected = false
+                    if hadState {
                         self.context.appendLog("PC 聊天服连接断开：\(reason)")
                         self.context.notify(.chat)
                     }
@@ -160,11 +232,17 @@ final class SpectateStore {
 
         case .broadcastReset(let reset):
             guard acceptsMessage(in: reset.roomKey) else { return }
+            if let rk = reset.roomKey, rk.isValid {
+                play.evictCachedRoomAnalysis(for: rk)
+            }
             resetSupport()
             context.appendLog("收到观战房间盘面同步重置通知")
             context.notify(.liveGame)
         case .broadcastClearCache(let reset):
             guard acceptsMessage(in: reset.roomKey) else { return }
+            if let rk = reset.roomKey, rk.isValid {
+                play.evictCachedRoomAnalysis(for: rk)
+            }
             resetSupport()
             context.appendLog("收到观战房间盘面同步重置通知")
             context.notify(.liveGame)
@@ -280,6 +358,41 @@ final class SpectateStore {
                 if roomChatMessages.count > 200 { roomChatMessages.removeFirst() }
                 context.notify(.chat)
             }
+
+        case .chatRoomClosed(let closed):
+            guard acceptsMessage(in: closed.roomKey) else { return }
+            let msg = RoomChatMessage(senderUID: 0, senderName: "系统", grade: 0, content: "当前房间聊天室已关闭", roomKey: closed.roomKey)
+            roomChatMessages.append(msg)
+            if roomChatMessages.count > 200 { roomChatMessages.removeFirst() }
+            context.notify(.chat)
+
+        case .chatRoomAnnouncement(let ann):
+            guard acceptsMessage(in: ann.roomKey) else { return }
+            let text = ann.displayText
+            let msg = RoomChatMessage(senderUID: 0, senderName: "房间公告", grade: 0, content: text, roomKey: ann.roomKey)
+            roomChatMessages.append(msg)
+            if roomChatMessages.count > 200 { roomChatMessages.removeFirst() }
+            if let gm = ann.gmPunish, gm.punishUID == context.myUID, context.myUID > 0 {
+                context.showToast(text, isError: true)
+            }
+            context.notify(.chat)
+
+        case .roomUserListChunk(let chunk):
+            guard chunk.result == 0,
+                  let subKey = subscribedRoomUsersKey,
+                  chunk.roomKey == nil || chunk.roomKey?.matches(subKey) == true else { return }
+            if chunk.totalUserCount > 0 {
+                activeRoomUsersTotalCount = chunk.totalUserCount
+            }
+            for u in chunk.users where u.uid > 0 {
+                let spec = u.toRoomSpectatorInfo()
+                if let idx = roomSpectators.firstIndex(where: { $0.uid == spec.uid }) {
+                    roomSpectators[idx] = roomSpectators[idx].merged(with: spec)
+                } else if roomSpectators.count < 200 {
+                    roomSpectators.append(spec)
+                }
+            }
+            context.notify(.chat)
 
         case .roomUserCount(let info):
             if let subKey = subscribedRoomUsersKey, info.roomKey?.matches(subKey) == true {
@@ -431,7 +544,7 @@ final class SpectateStore {
             }
         }
 
-        await leaveRoomChatAndUsers(roomKey: play.liveSnapshot?.roomKey)
+        await leaveRoomChatAndUsers(roomKey: play.liveSnapshot?.roomKey ?? previousEnteredRoom?.roomKey)
         if let prev = previousEnteredRoom, prev.id != room.id {
             try? await context.sdk.broadcast.leaveRoom(prev)
         }
@@ -527,8 +640,37 @@ final class SpectateStore {
         }
     }
 
+    func saveRoomChatToCache(for roomKey: GameRoomKey?) {
+        guard let roomKey, roomKey.isValid, !roomChatMessages.isEmpty else { return }
+        let capped = Array(roomChatMessages.suffix(200))
+        if let idx = roomChatCache.firstIndex(where: { $0.roomKey.matches(roomKey) }) {
+            roomChatCache[idx].messages = capped
+            roomChatCache[idx].lastAccessedAt = Date()
+            return
+        }
+        if roomChatCache.count >= Self.maxCachedChatRooms,
+           let oldestIdx = roomChatCache.enumerated().min(by: { $0.element.lastAccessedAt < $1.element.lastAccessedAt })?.offset {
+            roomChatCache.remove(at: oldestIdx)
+        }
+        roomChatCache.append(CachedRoomChatSnapshot(roomKey: roomKey, messages: capped, lastAccessedAt: Date()))
+    }
+
+    func restoreRoomChatFromCache(for roomKey: GameRoomKey) {
+        guard roomKey.isValid,
+              let idx = roomChatCache.firstIndex(where: { $0.roomKey.matches(roomKey) }) else {
+            return
+        }
+        roomChatCache[idx].lastAccessedAt = Date()
+        if roomChatMessages.isEmpty {
+            roomChatMessages = roomChatCache[idx].messages
+        } else {
+            roomChatMessages = Array((roomChatCache[idx].messages + roomChatMessages).suffix(200))
+        }
+    }
+
     private func leaveRoomChatAndUsers(roomKey: GameRoomKey?) async {
         roomChatJoinGeneration &+= 1
+        saveRoomChatToCache(for: roomKey)
         // Detach before suspending so a delayed leave cannot clear the next room.
         let node = activeChatNode
         let pcRoom = activePCChatRoomKey
@@ -567,6 +709,8 @@ final class SpectateStore {
 
     func joinRoomChatAndSpectators(roomKey: GameRoomKey, gamerUIDs: [Int64]) async {
         guard play.liveSnapshot?.roomKey?.matches(roomKey) == true else { return }
+        restoreRoomChatFromCache(for: roomKey)
+        context.notify(.chat)
         roomChatJoinGeneration &+= 1
         let joinGen = roomChatJoinGeneration
         func isCurrentJoin() -> Bool {
@@ -732,6 +876,72 @@ final class SpectateStore {
         }
     }
 
+    // MARK: - Lobby Public Chat (`roomID == 0`)
+
+    func connectLobbyChatIfNeeded() async {
+        guard context.isConnectedFGW, context.myUID > 0, !context.myToken.isEmpty else { return }
+        let uid = context.myUID
+        let token = context.myToken
+        let nodes = await resolveOldChatNodes()
+        guard context.isConnectedFGW, context.myUID == uid else { return }
+        let userProp = PCChatUserProperty(
+            userVipFlag: (context.myVipInfo?.platinumTimestamp ?? 0) > 0 ? 2 : ((context.myVipInfo?.goldTimestamp ?? 0) > 0 ? 1 : 0),
+            userGrade: context.myUserPanel?.grade ?? Int32(context.currentLogin?.grade ?? 0),
+            userOcc: 0
+        )
+        do {
+            let resp = try await context.sdk.pcChat.connectAndLogin(
+                nodes: nodes,
+                uid: uid,
+                sessionToken: token,
+                clientType: PCChatClientType.iosGuest.rawValue,
+                serverID: 1,
+                userProperty: userProp
+            )
+            if resp.isSuccess {
+                isLobbyChatConnected = true
+                context.notify(.chat)
+            }
+        } catch {
+            context.appendLog("连接大厅聊天服失败：\(error.localizedDescription)")
+        }
+    }
+
+    func sendLobbyChat(text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard context.isConnectedFGW, context.myUID > 0 else {
+            context.showToast("请先登录野狐账号后再在大厅发言", isError: true)
+            return
+        }
+        if !isLobbyChatConnected {
+            await connectLobbyChatIfNeeded()
+        }
+        let lobbyKey = GameRoomKey(
+            serverType: 20010,
+            serverID: 1,
+            roomID: 0,
+            createTime: 0
+        )
+        do {
+            let resp = try await context.sdk.pcChat.sendMessage(
+                content: trimmed,
+                in: lobbyKey,
+                senderName: context.myNickname,
+                grade: context.myUserPanel?.grade ?? Int32(context.currentLogin?.grade ?? 0)
+            )
+            if !resp.isSuccess {
+                if resp.jinYanRemainTime > 0 {
+                    context.showToast("发言受限，禁言剩余 \(resp.jinYanRemainTime) 秒", isError: true)
+                } else {
+                    context.showToast("发送大厅消息失败 (code=\(resp.retCode))", isError: true)
+                }
+            }
+        } catch {
+            context.showToast("发送大厅消息失败：\(error.localizedDescription)", isError: true)
+        }
+    }
+
     // MARK: - Phase 3: Spectator Interaction Actions
 
     func refreshSpectateRoomInfo() async {
@@ -766,7 +976,84 @@ final class SpectateStore {
               let room = activeSpectatingRoom, let snap = play.liveSnapshot else { return nil }
         let key = snap.roomKey ?? room.roomKey
         guard key.isValid, key.matches(room.roomKey) else { return nil }
-        return BetGameKey(roomKey: key).merging(BetGameKey(roomKey: room.roomKey)).merging(supportKey)
+        let mergedRoomKey = BetGameKey(roomKey: key).merging(BetGameKey(roomKey: room.roomKey))
+        let resolvedGameNo = snap.gameNo != 0 ? snap.gameNo : room.gameNo
+        return BetGameKey(roomKey: mergedRoomKey.roomKey, gameNo: resolvedGameNo).merging(supportKey)
+    }
+
+    private var isLegacySupportRoom: Bool {
+        (currentSupportKey?.roomKey ?? play.liveSnapshot?.roomKey ?? activeSpectatingRoom?.roomKey)?.isLegacyPCLobbyRoom == true
+    }
+
+    private func playerIsProfessional(black: Bool) -> Bool? {
+        let color: ProtoStoneColor = black ? .black : .white
+        if let player = play.liveSnapshot?.users.first(where: { $0.stoneColor == color && $0.uid > 0 }),
+           player.grade > 0 || player.occupation > 0 {
+            return player.isProfessional
+        }
+        if let listed = activeSpectatingRoom?.users.first(where: { $0.stoneColor == color && $0.uid > 0 }),
+           listed.grade > 0 || listed.identity > 0 {
+            return listed.isProfessional
+        }
+        return nil
+    }
+
+    private var isLegacySingleRangeSupportRoom: Bool {
+        if play.liveSnapshot?.rule?.isHandicapGame == true {
+            return true
+        }
+        if let blackPro = playerIsProfessional(black: true),
+           let whitePro = playerIsProfessional(black: false) {
+            return !(blackPro && whitePro)
+        }
+        return false
+    }
+
+    private func makeSupportContext() -> RoomSupportContext {
+        let moveCount = play.liveSnapshot?.moves.count ?? 0
+        let singleRange = isLegacySingleRangeSupportRoom
+        let legacyEnded = isLegacySupportRoom
+            && LegacySupportStageRule.activeStage(forMoveCount: moveCount, isSingleRange: singleRange) == nil
+        return RoomSupportContext(
+            blackUID: supportUID(black: true) ?? 0,
+            whiteUID: supportUID(black: false) ?? 0,
+            localNickname: context.myNickname,
+            isStageEnded: legacyEnded,
+            uidOverride: context.myUID,
+            sessionTokenOverride: context.myToken
+        )
+    }
+
+    private var isSupportDisabledForCurrentRoom: Bool {
+        if let cfg = play.liveSnapshot?.supportConfig {
+            return !cfg.allowSupport
+        }
+        return activeSpectatingRoom?.allowBet == false
+    }
+
+    private func resolveSupportQueryStage() -> Int32 {
+        let moveCount = play.liveSnapshot?.moves.count ?? 0
+        if isLegacySupportRoom {
+            let derived = LegacySupportStageRule.preferredQueryStage(
+                forMoveCount: moveCount,
+                isSingleRange: isLegacySingleRangeSupportRoom
+            )
+            return max(derived, latestSupportBetInfo?.currentStage ?? 0)
+        }
+        if let stage = latestSupportBetInfo?.currentStage { return stage }
+        if let cfg = play.liveSnapshot?.supportConfig,
+           let derived = cfg.preferredQueryStage(forMoveCount: moveCount) {
+            return derived
+        }
+        return 0
+    }
+
+    private func formatSupportError(_ prefix: String, code: Int32) -> String {
+        let detail = FoxRoomErrorFormatter.describe(code)
+        if detail.contains("\(code)") {
+            return "\(prefix)（\(code)）"
+        }
+        return "\(prefix)：\(detail)（\(code)）"
     }
 
     private func supportUID(black: Bool) -> Int64? {
@@ -836,12 +1123,20 @@ final class SpectateStore {
             context.showToast("观战房间未就绪", isError: true)
             return
         }
+        if isSupportDisabledForCurrentRoom {
+            if bet == nil {
+                await showRoomSummary(fallback: "当前对局未开启押分")
+            } else {
+                context.showToast("当前对局未开启押分", isError: true)
+            }
+            return
+        }
         let id = UUID()
         supportRequest = id
         defer {
             if supportRequest == id { supportRequest = nil }
         }
-        let stage = latestSupportBetInfo?.currentStage ?? 1
+        let stage = resolveSupportQueryStage()
         let info: SupportBetInfoResponse
         do {
             info = try await support.fetch(key, stage)
@@ -861,7 +1156,7 @@ final class SpectateStore {
             return
         }
         if info.result != 0 {
-            let message = "本局押分不可用（\(info.result)）"
+            let message = formatSupportError("本局押分不可用", code: info.result)
             if bet == nil {
                 await showRoomSummary(fallback: message)
             } else {
@@ -888,6 +1183,9 @@ final class SpectateStore {
             let sides = info.stageBetSides.compactMap { side -> String? in
                 guard let s = side.stageSummary else { return nil }
                 let name = s.betUID == black ? "黑方" : (s.betUID == white ? "白方" : "UID \(s.betUID)")
+                if s.betOdds > 0 {
+                    return String(format: "%@ %d人 / %lld币 (%.2f倍)", name, s.betTotalCount, s.betTotalMoney, s.betOdds)
+                }
                 return "\(name) \(s.betTotalCount)人 / \(s.betTotalMoney)币"
             }
             if sides.isEmpty {
@@ -897,7 +1195,20 @@ final class SpectateStore {
             }
             return
         }
-        guard let activeStage = info.currentStage, latestSupportBetInfo?.stageSupportState?.isEnded != true,
+        let moveCount = play.liveSnapshot?.moves.count ?? 0
+        let activeStage: Int32?
+        if isLegacySupportRoom {
+            activeStage = LegacySupportStageRule.activeStage(
+                forMoveCount: moveCount,
+                isSingleRange: isLegacySingleRangeSupportRoom
+            )
+        } else {
+            activeStage = info.currentStage
+                ?? play.liveSnapshot?.supportConfig?.stage(forMoveCount: moveCount)
+        }
+        let stageStillMatches = !isLegacySupportRoom || activeStage == incomingStage
+        guard let activeStage, stageStillMatches,
+              latestSupportBetInfo?.stageSupportState?.isEnded != true,
               play.liveSnapshot?.phase == .spectating, supportUID(black: bet.black) == bet.uid,
               supportUID(black: !bet.black) != bet.uid,
               !Task.isCancelled else {
@@ -914,12 +1225,13 @@ final class SpectateStore {
             if response.result == 0 {
                 context.showToast("已押\(bet.black ? "黑" : "白") \(bet.money) 野狐币")
             } else {
-                context.showToast("押分未通过（\(response.result)）", isError: true)
+                context.showToast(formatSupportError("押分未通过", code: response.result), isError: true)
             }
         } catch {
             guard supportRequest == id, currentSupportKey?.accepts(resolved) == true else { return }
             if case YehuGoError.serverError(let code, let message) = error {
-                context.showToast("押分未通过（\(code)）\(message)", isError: true)
+                let formatted = formatSupportError("押分未通过", code: Int32(clamping: code))
+                context.showToast(message.isEmpty ? formatted : "\(formatted) \(message)", isError: true)
             } else {
                 context.showToast("押分结果未确认，请核对押分记录后再操作", isError: true)
             }

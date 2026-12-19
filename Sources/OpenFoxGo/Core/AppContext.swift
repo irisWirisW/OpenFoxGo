@@ -56,9 +56,26 @@ final class AppContext {
     }
 
     // Real-time Per-Move Dual-Engine Positional Analysis (远端 + 本地逐手实测分析)
-    var autoAnalyzeEveryMove: Bool = true
+    var autoAnalyzeScenes: AutoAnalyzeScenes = .all
+    var autoAnalyzeEveryMove: Bool {
+        get { !autoAnalyzeScenes.isEmpty }
+        set { autoAnalyzeScenes = newValue ? .all : .none }
+    }
     var localAnalysisEnabled: Bool = true
     var remoteAnalysisEnabled: Bool = true
+
+    func isAutoAnalyzeEnabled(for scene: AutoAnalyzeScenes) -> Bool {
+        !autoAnalyzeScenes.intersection(scene).isEmpty
+    }
+
+    func isAutoAnalyzeEnabled(forPlayMode mode: PlayStageMode) -> Bool {
+        switch mode {
+        case .sandbox, .livePlaying:
+            return autoAnalyzeScenes.contains(.play)
+        case .spectating:
+            return autoAnalyzeScenes.contains(.spectate)
+        }
+    }
     // Advanced Local KataGo Visualizations, Pondering, Regional Analysis & Final Scoring
     var showPolicyHeatmap: Bool = false
     var showOwnershipStdev: Bool = false
@@ -68,10 +85,13 @@ final class AppContext {
     var onRequestSwitchWorkspace: ((AppWorkspace) -> Void)?
     var onOpenDiagnosticsTab: ((Int) -> Void)?
     var onOpenSettingsTab: ((Int) -> Void)?
+    var onOpenModelManager: (() -> Void)?
+    var onOpenKataGoConfig: (() -> Void)?
 
-    // Local KataGo Engines (Analysis JSON + GTP)
+    // Local KataGo Engines (Analysis JSON + Dual-Engine Hub + GTP)
     var localKataGoConfig: LocalKataGoConfig
     let localKataGoAnalysis: LocalKataGoAnalysisEngine
+    let kataGoEngineHub: KataGoEngineHub
     let localKataGoGTP: LocalKataGoGTPEngine
     var autoReconnectEnabled: Bool = true
     var myUserPanel: UserInfoPanelResponse?
@@ -96,14 +116,17 @@ final class AppContext {
         self.autoReconnectEnabled = loaded.autoReconnectEnabled
         self.localAnalysisEnabled = loaded.localAnalysisEnabled
         self.remoteAnalysisEnabled = loaded.remoteAnalysisEnabled
-        self.autoAnalyzeEveryMove = loaded.autoAnalyzeEveryMove
+        self.autoAnalyzeScenes = loaded.autoAnalyzeScenes
         self.showPolicyHeatmap = loaded.showPolicyHeatmap
         self.showOwnershipStdev = loaded.showOwnershipStdev
         self.showDeadStoneMarkers = loaded.showDeadStoneMarkers
         self.diskAnalysisCacheEnabled = loaded.diskAnalysisCacheEnabled
         let initialKataGo = loaded.localKataGoConfig ?? LocalKataGoConfig()
         self.localKataGoConfig = initialKataGo
-        self.localKataGoAnalysis = LocalKataGoAnalysisEngine(config: initialKataGo)
+        let initialTransport = KataGoEngineHub.makeTransport(for: initialKataGo.remoteConfig)
+        let primaryAnalysis = LocalKataGoAnalysisEngine(config: initialKataGo, transport: initialTransport)
+        self.localKataGoAnalysis = primaryAnalysis
+        self.kataGoEngineHub = KataGoEngineHub(primaryEngine: primaryAnalysis, config: initialKataGo)
         self.localKataGoGTP = LocalKataGoGTPEngine(config: initialKataGo)
         if loaded.rememberCredentials {
             var seen = Set<Int64>()

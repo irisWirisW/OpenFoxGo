@@ -83,6 +83,26 @@ final class CommunityStore {
 
     func handlePush(_ event: FGWPushEvent) {
         switch event {
+        case .lobbyUserListChunk(let chunk):
+            guard chunk.result == 0 else { return }
+            if chunk.totalUserCount > 0 {
+                lobbyOnlineTotalCount = chunk.totalUserCount
+            }
+            var indexByUID: [Int64: Int] = [:]
+            indexByUID.reserveCapacity(lobbyOnlineUsers.count)
+            for (idx, existing) in lobbyOnlineUsers.enumerated() {
+                indexByUID[existing.uid] = idx
+            }
+            for user in chunk.users where user.uid > 0 {
+                if let idx = indexByUID[user.uid] {
+                    lobbyOnlineUsers[idx] = lobbyOnlineUsers[idx].merged(with: user)
+                } else if lobbyOnlineUsers.count < 600 {
+                    indexByUID[user.uid] = lobbyOnlineUsers.count
+                    lobbyOnlineUsers.append(user)
+                }
+            }
+            context.notify(.community)
+
         case .lobbyUserCount(let info):
             lobbyOnlineTotalCount = info.totalUserCount
             context.notify(.community)
@@ -91,10 +111,10 @@ final class CommunityStore {
             lobbyOnlineTotalCount = info.totalUserCount
             if let user = info.user, user.uid > 0 {
                 if let idx = lobbyOnlineUsers.firstIndex(where: { $0.uid == user.uid }) {
-                    lobbyOnlineUsers[idx] = user
+                    lobbyOnlineUsers[idx] = lobbyOnlineUsers[idx].merged(with: user)
                 } else {
                     lobbyOnlineUsers.insert(user, at: 0)
-                    if lobbyOnlineUsers.count > 300 { lobbyOnlineUsers.removeLast() }
+                    if lobbyOnlineUsers.count > 600 { lobbyOnlineUsers.removeLast() }
                 }
             }
             context.notify(.community)
@@ -110,7 +130,7 @@ final class CommunityStore {
             lobbyOnlineTotalCount = info.totalUserCount
             for user in info.users where user.uid > 0 {
                 if let idx = lobbyOnlineUsers.firstIndex(where: { $0.uid == user.uid }) {
-                    lobbyOnlineUsers[idx] = user
+                    lobbyOnlineUsers[idx] = lobbyOnlineUsers[idx].merged(with: user)
                 }
             }
             context.notify(.community)

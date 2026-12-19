@@ -16,7 +16,38 @@
   <a href="README.md">
     <img src="https://img.shields.io/badge/%F0%9F%8C%90_Language-English-0A84FF?style=for-the-badge" alt="English README">
   </a>
+  <a href="https://github.com/irisWirisW/OpenFoxGo/issues/new">
+    <img src="https://img.shields.io/badge/%E2%9D%A4%EF%B8%8F_%E6%B1%82%E6%94%AF%E6%8F%B4-AI_Token_%E8%B5%9E%E5%8A%A9-FF2D55?style=for-the-badge" alt="AI Token 赞助支援">
+  </a>
 </p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/play-spectate-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/play-spectate-light.png">
+    <img alt="OpenFoxGo 实时对弈与直播观战界面 (macOS 26)" src="docs/images/play-spectate-dark.png" width="900">
+  </picture>
+</p>
+
+> [!IMPORTANT]
+> ### 💖 寻求 AI / LLM 开发 Token 额度支援与赞助
+> **OpenFoxGo** 的持续功能迭代、架构打磨与日常维护高度依赖 AI 编码大模型的大量 Token 消耗。如果你喜欢这个原生 macOS 野狐围棋客户端，非常欢迎为我们提供 **AI / LLM API Token 或算力额度支援/赞助**，帮助项目走得更远！
+> - **联系与支援方式**：请前往作者 GitHub 主页 **[`@irisWirisW`](https://github.com/irisWirisW)** 查看联系方式，或直接提交 **[GitHub Issue](https://github.com/irisWirisW/OpenFoxGo/issues/new)** 留言对接（*注：请勿在公开 Issue 中直接粘贴明文 API Key*）。
+
+## 界面预览
+
+| 云端棋谱库与本地 KataGo 深度复盘 | 人气排行榜与棋手战绩档案 |
+| :---: | :---: |
+| <img alt="棋谱与本地 KataGo 复盘" src="docs/images/archive-katago-dark.png"> | <img alt="人气排行与棋手战绩档案" src="docs/images/community-leaderboard-dark.png"> |
+
+<details>
+<summary>展开查看浅色 / 深色模式（Liquid Glass）外观对比</summary>
+
+| 浅色模式 (`macOS 26 Liquid Glass`) | 深色模式 (`macOS 26 Liquid Glass`) |
+| :---: | :---: |
+| <img alt="OpenFoxGo 浅色外观" src="docs/images/play-spectate-light.png"> | <img alt="OpenFoxGo 深色外观" src="docs/images/play-spectate-dark.png"> |
+
+</details>
 
 ## 功能一览
 
@@ -74,7 +105,7 @@ swift test --parallel
 
 - **Intel (`x86_64`) 构建**：主工程默认使用 `Frameworks/YehuGoKit-arm64.xcframework`；如需在 Intel Mac 上构建，执行 `YEHUGOKIT_ARCH=x86_64 swift build --arch x86_64`（或将 `Package.swift` 中的 `defaultFrameworkArch` 改为 `"x86_64"`）。
 - **GitHub Actions 正式签名与公证（可选）**：Release 工作流默认开箱即用（Ad-hoc 签名，无需任何 Secrets）；若你拥有付费 Apple Developer ID 证书，按 [开发与架构指南](docs/DEVELOPMENT.md#72-版本发布-githubworkflowsreleaseyml) 在仓库配置 Secrets 后，发版时会自动完成正式签名与 Apple 公证。
-- **架构说明与贡献规范**：详见 **[开发与架构指南](docs/DEVELOPMENT.md)** 与 **[贡献指南](CONTRIBUTING.md)**。
+- **架构说明、框架接口与贡献规范**：详见 **[开发与架构指南](docs/DEVELOPMENT.md)**、**[YehuGoKit 框架使用指南](docs/YEHUGOKIT_SDK.md)** 与 **[贡献指南](CONTRIBUTING.md)**。
 
 ## 开源协议与免责声明
 

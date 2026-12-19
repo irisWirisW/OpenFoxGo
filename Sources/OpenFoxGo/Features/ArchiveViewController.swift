@@ -4,20 +4,19 @@ import Foundation
 import UniformTypeIdentifiers
 import YehuGoKit
 
-/// Workspace 2: 棋谱与复盘 (Unified SGF Library + Interactive Replay + KataGo Judgement + JueYi Winrate Curve + Photo OCR).
+/// Review Room ViewController (`查看棋谱` room):
+/// Interactive SGF replay, variation exploration, KataGo local/remote evaluation,
+/// full-game scan, winrate curve, HumanSL rank estimation, Tsumego framing & Photo OCR.
 @MainActor
 final class ArchiveViewController: NSViewController {
     private let store: AppStore
     private var cancellables = Set<AnyCancellable>()
 
-    // Left library list
-    private let categorySegment = NSSegmentedControl(labels: ["高段", "精选", "收藏"], trackingMode: .selectOne, target: nil, action: nil)
-    private let tableView = NSTableView()
-    private let emptyLibraryLabel = UIFactory.label("正在加载棋谱…", size: 12, color: StudioTheme.tertiaryText)
-
-    // Right studio stage
-    private let headerTitle = UIFactory.label("选择左侧棋谱或拖入 .sgf 开始复盘", size: 14, weight: .semibold)
+    // Top Room Header
+    private let headerTitle = UIFactory.label("空白复盘房间 · 点击「打开 SGF…」或拖入 .sgf 文件", size: 14, weight: .semibold)
     private let headerSubtitle = UIFactory.label("支持点击棋盘任意空点进入「试下变化」，或调用本地 KataGo 深度复盘", size: 12, color: StudioTheme.secondaryText)
+    private let openSGFBtn = UIFactory.button(title: "打开 SGF…", symbol: "folder", controlSize: .small)
+    private let exportSGFBtn = UIFactory.button(title: "导出 SGF…", symbol: "square.and.arrow.down", controlSize: .small)
     private let variationPill = PillBadge(text: "试下分支", color: StudioTheme.amber)
     private let variationUndoBtn = UIFactory.button(title: "悔一手", symbol: "arrow.uturn.backward", controlSize: .small)
     private let variationResetBtn = UIFactory.button(title: "回到主线", symbol: "arrow.uturn.left.circle.fill", prominent: true, controlSize: .small, tint: StudioTheme.amber)
@@ -42,18 +41,24 @@ final class ArchiveViewController: NSViewController {
     private let localFullScanBtn = UIFactory.button(title: "本地全盘扫描", symbol: "waveform.path.ecg", controlSize: .small, tint: StudioTheme.jade)
     private let kataQuickConfigBtn = UIFactory.button(title: "引擎配置", symbol: "gearshape", controlSize: .small, tint: StudioTheme.jade)
     private var activeQuickConfigPopover: NSPopover?
+    private let archiveAutoCheck = NSButton(checkboxWithTitle: "自动", target: nil, action: nil)
     private let localAutoCheck = NSButton(checkboxWithTitle: "本地AI", target: nil, action: nil)
     private let remoteAutoCheck = NSButton(checkboxWithTitle: "远端云", target: nil, action: nil)
     private let kataBtn = UIFactory.button(title: "云端形势", symbol: "sparkles", controlSize: .small)
     private let jueyiBtn = UIFactory.button(title: "绝艺曲线", symbol: "chart.xyaxis.line", controlSize: .small)
     private let ocrBtn = UIFactory.button(title: "拍照识谱…", symbol: "camera.viewfinder", controlSize: .small)
-    private let uploadBtn = UIFactory.button(title: "存至云棋谱", symbol: "icloud.and.arrow.up", controlSize: .small)
     private let exportAnnotatedBtn = UIFactory.button(title: "导出评注SGF", symbol: "doc.badge.plus", controlSize: .small, tint: StudioTheme.indigo)
     private let showMoveNumsCheck = NSButton(checkboxWithTitle: "显示手数", target: nil, action: nil)
 
-    // Advanced KataGo controls (Ponder, Region, Policy/Stdev/DeadStone, Collapsible Review Summary)
+    // Advanced KataGo controls (Ponder, Region, Find Alternatives, Multi-select Board Overlays, Collapsible Review Summary)
     private let ponderBtn = UIFactory.button(title: "后台思考", symbol: "brain", controlSize: .small, tint: StudioTheme.jade)
     private let regionBtn = UIFactory.button(title: "局部框选", symbol: "rectangle.dashed", controlSize: .small, tint: StudioTheme.indigo)
+    private let findAlternativesBtn = UIFactory.button(title: "找其他下法", symbol: "arrow.triangle.branch", controlSize: .small, tint: StudioTheme.indigo)
+    private let tsumegoFrameBtn = UIFactory.button(title: "死活框定", symbol: "viewfinder", controlSize: .small, tint: StudioTheme.jade)
+    private let rankEstimateBtn = UIFactory.button(title: "棋力估算", symbol: "graduationcap", controlSize: .small, tint: StudioTheme.amber)
+    private let reviewQueueBtn = UIFactory.button(title: "后台队列", symbol: "tray.full", controlSize: .small, tint: StudioTheme.indigo)
+    private let candidatesCheck = NSButton(checkboxWithTitle: "选点", target: nil, action: nil)
+    private let territoryCheck = NSButton(checkboxWithTitle: "领地", target: nil, action: nil)
     private let policyCheck = NSButton(checkboxWithTitle: "Policy", target: nil, action: nil)
     private let stdevCheck = NSButton(checkboxWithTitle: "不确定度", target: nil, action: nil)
     private let deadStoneCheck = NSButton(checkboxWithTitle: "死子", target: nil, action: nil)
@@ -62,6 +67,7 @@ final class ArchiveViewController: NSViewController {
     private let reviewBlackLabel = UIFactory.label("黑方：暂无足够步数评估", size: 11, weight: .medium, monospacedDigits: true)
     private let reviewWhiteLabel = UIFactory.label("白方：暂无足够步数评估", size: 11, weight: .medium, monospacedDigits: true)
     private let reviewPhaseLabel = UIFactory.label("", size: 10.5, color: StudioTheme.secondaryText, monospacedDigits: true)
+    private let reviewRankLabel = UIFactory.label("", size: 10.5, weight: .medium, color: StudioTheme.indigo, monospacedDigits: true)
     private let reviewBlunderStack = UIFactory.hStack(spacing: 4, alignment: .centerY, views: [])
     private let copyReviewReportBtn = UIFactory.button(title: "复制报告", symbol: "doc.on.doc", controlSize: .small)
     private var isReviewPanelExpanded: Bool = false
@@ -100,85 +106,19 @@ final class ArchiveViewController: NSViewController {
         view.addAutoLayoutSubview(root)
         root.pinEdges(to: view, insets: .init(top: 12, left: 16, bottom: 14, right: 16))
 
-        // Left list card
-        let leftCard = CardView()
-        leftCard.cornerRadius = 12
-        setupLibraryList(inside: leftCard)
-
-        // Right replay & AI stage
-        let rightCol = NSView()
-        setupStudyStage(inside: rightCol)
-
-        root.addAutoLayoutSubview(leftCard)
-        root.addAutoLayoutSubview(rightCol)
-
-        NSLayoutConstraint.activate([
-            leftCard.topAnchor.constraint(equalTo: root.topAnchor),
-            leftCard.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            leftCard.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            leftCard.widthAnchor.constraint(equalToConstant: 292),
-
-            rightCol.topAnchor.constraint(equalTo: root.topAnchor),
-            rightCol.leadingAnchor.constraint(equalTo: leftCard.trailingAnchor, constant: 14),
-            rightCol.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            rightCol.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-        ])
+        setupStudyStage(inside: root)
     }
 
-    private func setupLibraryList(inside container: NSView) {
-        categorySegment.segmentStyle = .rounded
-        categorySegment.controlSize = .small
-        categorySegment.selectedSegment = 0
-        categorySegment.target = self
-        categorySegment.action = #selector(categoryChanged)
-
-        let refreshBtn = UIFactory.button(title: "", symbol: "arrow.clockwise", controlSize: .small, target: self, action: #selector(refreshLibrary))
-        let topBar = UIFactory.hStack(spacing: 6, views: [categorySegment, refreshBtn])
-
-        let openSGFBtn = UIFactory.button(title: "打开 SGF…", symbol: "folder", controlSize: .small, target: self, action: #selector(openLocalSGFDialog))
-        let saveSGFBtn = UIFactory.button(title: "导出 SGF…", symbol: "square.and.arrow.down", controlSize: .small, target: self, action: #selector(exportLocalSGFDialog))
-        let localSGFBar = UIFactory.hStack(spacing: 6, views: [openSGFBtn, saveSGFBtn])
-        localSGFBar.distribution = .fillEqually
-
-        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("BookCol"))
-        tableView.addTableColumn(col)
-        tableView.headerView = nil
-        tableView.rowHeight = 58
-        tableView.backgroundColor = .clear
-        tableView.delegate = self
-        tableView.dataSource = self
-
-        let scroll = NSScrollView()
-        scroll.documentView = tableView
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
-
-        container.addAutoLayoutSubview(topBar)
-        container.addAutoLayoutSubview(localSGFBar)
-        container.addAutoLayoutSubview(scroll)
-        container.addAutoLayoutSubview(emptyLibraryLabel)
-
-        NSLayoutConstraint.activate([
-            topBar.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
-            topBar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-            topBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
-
-            localSGFBar.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 6),
-            localSGFBar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-            localSGFBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
-
-            scroll.topAnchor.constraint(equalTo: localSGFBar.bottomAnchor, constant: 8),
-            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
-            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
-            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
-
-            emptyLibraryLabel.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
-            emptyLibraryLabel.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
-        ])
+    func triggerPhotoImport() {
+        pickPhotoForOCR()
     }
 
     private func setupStudyStage(inside container: NSView) {
+        openSGFBtn.target = self
+        openSGFBtn.action = #selector(openLocalSGFDialog)
+        exportSGFBtn.target = self
+        exportSGFBtn.action = #selector(exportLocalSGFDialog)
+
         localKataBtn.target = self
         localKataBtn.action = #selector(runLocalKataGo)
         localFullScanBtn.target = self
@@ -186,6 +126,10 @@ final class ArchiveViewController: NSViewController {
         kataQuickConfigBtn.target = self
         kataQuickConfigBtn.action = #selector(openKataQuickConfigPopover)
         kataQuickConfigBtn.toolTip = "快速调节本地 KataGo 算力档位、全盘扫描步长、模型权重与棋盘叠加参数"
+        archiveAutoCheck.controlSize = .small
+        archiveAutoCheck.target = self
+        archiveAutoCheck.action = #selector(toggleArchiveAutoAnalyze)
+        archiveAutoCheck.toolTip = "开启或暂停「打谱」场景的逐手自动跟算（可在设置 → AI 与引擎中多选对弈/观战/打谱）"
         localAutoCheck.controlSize = .small
         localAutoCheck.target = self
         localAutoCheck.action = #selector(toggleLocalAnalyze)
@@ -200,8 +144,6 @@ final class ArchiveViewController: NSViewController {
         jueyiBtn.action = #selector(loadJueyi)
         ocrBtn.target = self
         ocrBtn.action = #selector(pickPhotoForOCR)
-        uploadBtn.target = self
-        uploadBtn.action = #selector(uploadSGF)
         exportAnnotatedBtn.target = self
         exportAnnotatedBtn.action = #selector(exportAnnotatedSGFDialog)
         exportAnnotatedBtn.toolTip = "导出带有每手 KataGo 胜率、目差评注与主要变化图分支的 SGF 文件 (⇧⌘S)"
@@ -212,6 +154,17 @@ final class ArchiveViewController: NSViewController {
         regionBtn.target = self
         regionBtn.action = #selector(handleArchiveRegionButton)
         regionBtn.toolTip = "在棋盘上拖拽框选局部区域，集中算力仅分析框内变化（再次点击清除）"
+        findAlternativesBtn.target = self
+        findAlternativesBtn.action = #selector(findAlternativeMoves)
+        findAlternativesBtn.toolTip = "使用 KataGo avoidMoves 排除当前首选变化，探索隐藏的替代下法（连续点击可逐层排除）"
+        candidatesCheck.controlSize = .small
+        candidatesCheck.target = self
+        candidatesCheck.action = #selector(toggleArchiveCandidatesLayer)
+        candidatesCheck.toolTip = "在复盘棋盘上叠加 AI 推荐候选选点"
+        territoryCheck.controlSize = .small
+        territoryCheck.target = self
+        territoryCheck.action = #selector(toggleArchiveTerritoryLayer)
+        territoryCheck.toolTip = "在复盘棋盘上叠加 AI 领地归属色块"
         policyCheck.controlSize = .small
         policyCheck.target = self
         policyCheck.action = #selector(togglePolicyHeatmap)
@@ -227,6 +180,15 @@ final class ArchiveViewController: NSViewController {
         reviewToggleBtn.target = self
         reviewToggleBtn.action = #selector(toggleReviewPanel)
         reviewToggleBtn.toolTip = "展开 / 折叠全盘 AI 复盘统计报告（准确率、吻合率、阶段分析与恶手跳转）"
+        rankEstimateBtn.target = self
+        rankEstimateBtn.action = #selector(runHumanSLRankEstimate)
+        rankEstimateBtn.toolTip = "使用 HumanSL 7 锚点（20k–9d）1-visit 批量估算本局双方段位与各阶段棋力"
+        tsumegoFrameBtn.target = self
+        tsumegoFrameBtn.action = #selector(handleTsumegoFrameButton)
+        tsumegoFrameBtn.toolTip = "自动生成外围平衡活棋框，结合局部 allowMoves 与 ignorePreRootHistory 深度计算死活题（非破坏性，不改动原谱）"
+        reviewQueueBtn.target = self
+        reviewQueueBtn.action = #selector(showReviewQueueMenu)
+        reviewQueueBtn.toolTip = "管理持久化后台多局批量复盘队列（支持断点续扫与手动暂停/恢复）"
         copyReviewReportBtn.target = self
         copyReviewReportBtn.action = #selector(copyReviewReport)
 
@@ -250,9 +212,10 @@ final class ArchiveViewController: NSViewController {
             variationUndoBtn,
             variationResetBtn,
             showMoveNumsCheck,
+            openSGFBtn,
+            exportSGFBtn,
             exportAnnotatedBtn,
             ocrBtn,
-            uploadBtn,
         ])
 
         // Interactive Try-Variation, Regional Marquee Selection & SGF Drag-Drop on Board
@@ -323,10 +286,10 @@ final class ArchiveViewController: NSViewController {
         }
 
         let aiBar = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
-            localKataBtn, localFullScanBtn, kataQuickConfigBtn, localAutoCheck, remoteAutoCheck, kataBtn, jueyiBtn, UIFactory.spacer()
+            localKataBtn, localFullScanBtn, kataQuickConfigBtn, archiveAutoCheck, localAutoCheck, remoteAutoCheck, kataBtn, jueyiBtn, UIFactory.spacer()
         ])
         let advancedAiRow = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
-            ponderBtn, regionBtn, policyCheck, stdevCheck, deadStoneCheck, reviewToggleBtn, UIFactory.spacer(), captureLabel
+            ponderBtn, regionBtn, findAlternativesBtn, tsumegoFrameBtn, rankEstimateBtn, reviewQueueBtn, candidatesCheck, territoryCheck, policyCheck, stdevCheck, deadStoneCheck, reviewToggleBtn, UIFactory.spacer(), captureLabel
         ])
 
         // Collapsible Full-Game Review Summary Panel
@@ -340,13 +303,15 @@ final class ArchiveViewController: NSViewController {
             UIFactory.spacer(),
             copyReviewReportBtn,
         ])
+        reviewRankLabel.isHidden = true
         let reviewStack = UIFactory.vStack(spacing: 4, alignment: .leading, views: [
             reviewBlackLabel,
             reviewWhiteLabel,
             reviewPhaseLabel,
+            reviewRankLabel,
             blunderRow,
         ])
-        for v in [reviewBlackLabel, reviewWhiteLabel, reviewPhaseLabel, blunderRow] {
+        for v in [reviewBlackLabel, reviewWhiteLabel, reviewPhaseLabel, reviewRankLabel, blunderRow] {
             v.widthAnchor.constraint(equalTo: reviewStack.widthAnchor).isActive = true
         }
         reviewPanelCard.addAutoLayoutSubview(reviewStack)
@@ -386,20 +351,15 @@ final class ArchiveViewController: NSViewController {
     }
 
     private func renderArchive() {
-        tableView.reloadData()
-        emptyLibraryLabel.isHidden = !store.archive.chessBooks.isEmpty
-        if store.archive.isLoadingChessBooks {
-            emptyLibraryLabel.stringValue = "正在加载棋谱…"
-        } else {
-            emptyLibraryLabel.stringValue = "暂无棋谱，点击刷新重试"
-        }
-
         if let book = store.archive.selectedChessBook {
             headerTitle.stringValue = "\(book.blackNick) (\(book.blackRankDisplay))  vs  \(book.whiteNick) (\(book.whiteRankDisplay))"
             headerSubtitle.stringValue = store.archive.aiStudyNote.isEmpty ? "\(book.resultSummary) · 共 \(book.moveNum) 手" : store.archive.aiStudyNote
         } else if let sgf = store.archive.activeSGF {
             headerTitle.stringValue = sgf.blackPlayer.isEmpty ? "本地 / 识谱棋局" : "\(sgf.blackPlayer) vs \(sgf.whitePlayer)"
             headerSubtitle.stringValue = store.archive.aiStudyNote
+        } else {
+            headerTitle.stringValue = "空白复盘房间 · 点击「打开 SGF…」或拖入 .sgf 文件"
+            headerSubtitle.stringValue = "支持点击棋盘任意空点进入「试下变化」，或调用本地 KataGo 深度复盘"
         }
 
         let total = store.archive.activeSGF?.moves.count ?? 0
@@ -465,8 +425,14 @@ final class ArchiveViewController: NSViewController {
             }
             return nil
         }()
-        let territoryOverlay = matchedLocal?.territoryOverlay(threshold: threshold)
-            ?? (store.context.remoteAnalysisEnabled ? store.archive.archiveJudgment?.territoryGrid : nil)
+        let overlayLayers = store.play.playOverlayLayers
+        let localTerr = overlayLayers.contains(.localTerritory)
+            ? matchedLocal?.territoryOverlay(threshold: threshold)
+            : nil
+        let remoteTerr = (overlayLayers.contains(.remoteTerritory) && store.context.remoteAnalysisEnabled)
+            ? (store.archive.displayedArchiveStepAnalysis?.remote?.territoryGrid ?? store.archive.archiveJudgment?.territoryGrid)
+            : nil
+        let territoryOverlay = localTerr ?? remoteTerr
         let policyGrid: [[Double]]? = store.context.showPolicyHeatmap
             ? (matchedLocal?.humanPolicyGrid ?? matchedLocal?.policyGrid)
             : nil
@@ -476,19 +442,49 @@ final class ArchiveViewController: NSViewController {
         let deadStonePoints: Set<GoBoardPoint> = (store.context.showDeadStoneMarkers && matchedLocal != nil)
             ? Set(matchedLocal?.deadStonePoints(on: store.archive.replayBoard) ?? [])
             : []
-        let regionCrop = store.archive.archiveAnalysisRegion.map {
+        let regionCrop = store.archive.activeTsumegoFrame.map { frame in
+            BoardRegionCrop(
+                minX: frame.problemRegion.minX,
+                maxX: frame.problemRegion.maxX,
+                minY: frame.problemRegion.minY,
+                maxY: frame.problemRegion.maxY
+            )
+        } ?? store.archive.archiveAnalysisRegion.map {
             BoardRegionCrop(minX: $0.minX, maxX: $0.maxX, minY: $0.minY, maxY: $0.maxY)
         }
         let candidates: [AICandidateMove]
-        if let loc = matchedLocal, nextColorHint == nil || loc.currentPlayer == nextColorHint {
+        let candidateInsights: [CandidateInsight]
+        if let frame = store.archive.activeTsumegoFrame, let loc = store.archive.archiveLocalAnalysis {
             candidates = loc.candidates
+            candidateInsights = CandidateInsightAnalyzer.analyze(loc)
+            _ = frame
+        } else if overlayLayers.contains(.localCandidates),
+                  let loc = matchedLocal,
+                  nextColorHint == nil || loc.currentPlayer == nextColorHint {
+            candidates = loc.candidates
+            candidateInsights = CandidateInsightAnalyzer.analyze(loc)
         } else {
             candidates = []
+            candidateInsights = []
         }
+
+        let displayBoard: [[GoStoneColor?]] = {
+            guard let frame = store.archive.activeTsumegoFrame else {
+                return store.archive.replayBoard
+            }
+            var combined = store.archive.replayBoard
+            for pt in frame.frameBlackStones where pt.y < combined.count && pt.x < combined[pt.y].count {
+                if combined[pt.y][pt.x] == nil { combined[pt.y][pt.x] = .black }
+            }
+            for pt in frame.frameWhiteStones where pt.y < combined.count && pt.x < combined[pt.y].count {
+                if combined[pt.y][pt.x] == nil { combined[pt.y][pt.x] = .white }
+            }
+            return combined
+        }()
 
         boardView.configure(
             boardSize: boardSize,
-            board: store.archive.replayBoard,
+            board: displayBoard,
             lastMoveCoord: store.archive.replayLastMove,
             nextStoneColor: nextColorHint,
             territoryOverlay: territoryOverlay,
@@ -498,6 +494,7 @@ final class ArchiveViewController: NSViewController {
             analysisRegionRect: regionCrop,
             isSelectingAnalysisRegion: store.archive.isSelectingArchiveRegion,
             aiCandidates: candidates,
+            aiCandidateInsights: candidateInsights,
             aiCandidatesColor: matchedLocal?.currentPlayer ?? nextColorHint,
             pvMaxLength: store.context.localKataGoConfig.pvMaxLength,
             hoverPVMode: store.settings.resolvedHoverPVMode(isActivelyPlacing: store.archive.isInArchiveVariation),
@@ -508,8 +505,10 @@ final class ArchiveViewController: NSViewController {
         )
 
         kataQuickConfigBtn.title = "引擎[\(store.context.localKataGoConfig.preset.shortBadgeText)]"
+        archiveAutoCheck.state = store.archive.isAutoAnalyzeEnabled ? .on : .off
         localAutoCheck.state = store.context.localAnalysisEnabled ? .on : .off
         remoteAutoCheck.state = store.context.remoteAnalysisEnabled ? .on : .off
+        exportSGFBtn.isEnabled = store.archive.activeSGF != nil
         exportAnnotatedBtn.isEnabled = store.archive.activeSGF != nil
 
         ponderBtn.title = store.archive.isPonderingArchive ? "停止思考" : "后台思考"
@@ -526,6 +525,8 @@ final class ArchiveViewController: NSViewController {
             regionBtn.title = "局部框选"
             regionBtn.contentTintColor = StudioTheme.indigo
         }
+        candidatesCheck.state = overlayLayers.contains(.localCandidates) ? .on : .off
+        territoryCheck.state = (overlayLayers.contains(.localTerritory) || overlayLayers.contains(.remoteTerritory)) ? .on : .off
         policyCheck.state = store.context.showPolicyHeatmap ? .on : .off
         stdevCheck.state = store.context.showOwnershipStdev ? .on : .off
         deadStoneCheck.state = store.context.showDeadStoneMarkers ? .on : .off
@@ -550,7 +551,11 @@ final class ArchiveViewController: NSViewController {
                   abs(nearestPt.moveNumber - store.archive.currentMoveIndex) <= 2 {
             blackWinTile.setValue(String(format: "%.1f%% (曲线)", nearestPt.blackWinRate))
         } else {
-            blackWinTile.setValue(store.archive.isEvaluatingArchiveLocal ? "分析中…" : (!store.context.localAnalysisEnabled ? "已暂停自动" : "—"))
+            blackWinTile.setValue(
+                store.archive.isEvaluatingArchiveLocal
+                    ? "分析中…"
+                    : ((!store.context.localAnalysisEnabled || !store.archive.isAutoAnalyzeEnabled) ? "已暂停自动" : "—")
+            )
         }
 
         if let rem = currStep?.remote {
@@ -580,11 +585,42 @@ final class ArchiveViewController: NSViewController {
         renderReviewSummaryPanel(store.archive.archiveReviewSummary)
 
         localKataBtn.isEnabled = !store.archive.isAnalyzingPosition && store.archive.activeSGF != nil
-        localFullScanBtn.title = store.archive.isScanningFullGameLocalKataGo
-            ? "停止扫描 (\(store.archive.localKataGoScanProgress.done)/\(store.archive.localKataGoScanProgress.total))"
-            : "本地全盘扫描"
+        findAlternativesBtn.isEnabled = !store.archive.isAnalyzingPosition && store.archive.activeSGF != nil && store.context.localKataGoConfig.isReadyForAnalysis
+        let excludedCount = store.archive.archiveExcludedAlternativeMoves.count
+        findAlternativesBtn.title = excludedCount > 0 ? "其他下法(避\(excludedCount))" : "找其他下法"
+
+        if store.archive.activeTsumegoFrame != nil {
+            tsumegoFrameBtn.title = "退出框定 ×"
+            tsumegoFrameBtn.contentTintColor = StudioTheme.vermilion
+        } else {
+            tsumegoFrameBtn.title = "死活框定"
+            tsumegoFrameBtn.contentTintColor = StudioTheme.jade
+        }
+        tsumegoFrameBtn.isEnabled = !store.archive.isAnalyzingPosition && store.archive.activeSGF != nil && store.context.localKataGoConfig.isReadyForAnalysis
+
+        reviewQueueBtn.title = store.reviewQueue.toolbarButtonTitle
+        reviewQueueBtn.contentTintColor = store.reviewQueue.isPaused ? StudioTheme.amber : StudioTheme.indigo
+
+        if store.archive.isEstimatingHumanSLRank, let prog = store.archive.humanSLRankProgress {
+            rankEstimateBtn.title = "估算中 \(prog.completedAnchors)/\(prog.totalAnchors)"
+        } else {
+            rankEstimateBtn.title = "棋力估算"
+        }
+        rankEstimateBtn.isEnabled = store.archive.activeSGF != nil && store.context.localKataGoConfig.isReadyForAnalysis
+        if store.archive.isScanningFullGameLocalKataGo {
+            let stageTag: String
+            switch store.archive.localKataGoScanStage {
+            case .coarseSweep: stageTag = "粗扫"
+            case .deepRevisit: stageTag = "精算"
+            @unknown default: stageTag = "扫描"
+            }
+            localFullScanBtn.title = "停止\(stageTag) (\(store.archive.localKataGoScanProgress.done)/\(store.archive.localKataGoScanProgress.total))"
+        } else {
+            localFullScanBtn.title = "本地全盘扫描"
+        }
         localFullScanBtn.isEnabled = store.archive.activeSGF != nil
         kataBtn.isEnabled = !store.archive.isAnalyzingPosition && store.archive.activeSGF != nil
+        jueyiBtn.isHidden = (store.archive.selectedChessBook == nil)
         jueyiBtn.isEnabled = !store.archive.isLoadingJueyi && store.archive.selectedChessBook != nil
 
         var blunders = Set<Int>()
@@ -623,6 +659,18 @@ final class ArchiveViewController: NSViewController {
         reviewPanelCard.isHidden = !isReviewPanelExpanded
         guard isReviewPanelExpanded else { return }
 
+        if let rankEst = store.archive.currentHumanSLRankEstimate {
+            let trendText = store.archive.humanSLRankTrend.map { "  ｜  \($0.formattedSummary)" } ?? ""
+            reviewRankLabel.stringValue = rankEst.summaryBannerText + trendText
+            reviewRankLabel.isHidden = false
+        } else if let trend = store.archive.humanSLRankTrend {
+            reviewRankLabel.stringValue = "历史棋力趋势：\(trend.formattedSummary)（点击「棋力估算」评估本局）"
+            reviewRankLabel.isHidden = false
+        } else {
+            reviewRankLabel.stringValue = ""
+            reviewRankLabel.isHidden = true
+        }
+
         guard let summary else {
             reviewBlackLabel.stringValue = "暂无足够连续手数评估：点击「本地全盘扫描」或连续步进打谱后即可生成 AI 复盘统计"
             reviewWhiteLabel.stringValue = ""
@@ -638,12 +686,12 @@ final class ArchiveViewController: NSViewController {
         let b = summary.blackStats
         let w = summary.whiteStats
         reviewBlackLabel.stringValue = String(
-            format: "● 黑方(%d手)：精准度 %.1f%% ｜ AI首推 %.0f%% / 前三 %.0f%% ｜ 均失 %.2f目 ｜ 恶手 %d / 失着 %d",
-            b.evaluatedMoveCount, b.accuracyPercent, b.aiTop1MatchRate, b.aiTop3MatchRate, b.avgScoreLoss, b.blunderCount, b.mistakeCount
+            format: "● 黑方(%d手)：精准度 %.1f%% (复杂加权 %.1f%%) ｜ AI首推 %.0f%% / 前三 %.0f%% ｜ 均失 %.2f目 ｜ 恶手 %d / 失着 %d",
+            b.evaluatedMoveCount, b.accuracyPercent, b.complexityWeightedAccuracyPercent, b.aiTop1MatchRate, b.aiTop3MatchRate, b.avgScoreLoss, b.blunderCount, b.mistakeCount
         )
         reviewWhiteLabel.stringValue = String(
-            format: "○ 白方(%d手)：精准度 %.1f%% ｜ AI首推 %.0f%% / 前三 %.0f%% ｜ 均失 %.2f目 ｜ 恶手 %d / 失着 %d",
-            w.evaluatedMoveCount, w.accuracyPercent, w.aiTop1MatchRate, w.aiTop3MatchRate, w.avgScoreLoss, w.blunderCount, w.mistakeCount
+            format: "○ 白方(%d手)：精准度 %.1f%% (复杂加权 %.1f%%) ｜ AI首推 %.0f%% / 前三 %.0f%% ｜ 均失 %.2f目 ｜ 恶手 %d / 失着 %d",
+            w.evaluatedMoveCount, w.accuracyPercent, w.complexityWeightedAccuracyPercent, w.aiTop1MatchRate, w.aiTop3MatchRate, w.avgScoreLoss, w.blunderCount, w.mistakeCount
         )
         reviewPhaseLabel.stringValue = String(
             format: "阶段精准度 — 序盘 黑%.0f%%/白%.0f%% ｜ 中盘 黑%.0f%%/白%.0f%% ｜ 官子 黑%.0f%%/白%.0f%%",
@@ -680,16 +728,6 @@ final class ArchiveViewController: NSViewController {
     }
 
     // MARK: - Actions
-
-    @objc private func categoryChanged() {
-        let cats: [ChessBookCategory] = [.highDanLive, .topFeatured, .myFavorites]
-        let idx = max(0, min(cats.count - 1, categorySegment.selectedSegment))
-        Task { await store.archive.loadChessBooks(category: cats[idx]) }
-    }
-
-    @objc private func refreshLibrary() {
-        Task { await store.archive.loadChessBooks(category: store.archive.chessCategory) }
-    }
 
     @objc private func openLocalSGFDialog() {
         let panel = NSOpenPanel()
@@ -743,6 +781,7 @@ final class ArchiveViewController: NSViewController {
     @objc private func resetVariation() { store.archive.resetArchiveVariation() }
 
     @objc private func toggleMoveNumbers() { store.settings.toggleShowMoveNumbers() }
+    @objc private func toggleArchiveAutoAnalyze() { store.settings.toggleAutoAnalyzeScene(.archive) }
     @objc private func toggleLocalAnalyze() { store.settings.toggleLocalAnalysisEnabled() }
     @objc private func toggleRemoteAnalyze() { store.settings.toggleRemoteAnalysisEnabled() }
     @objc private func openKataQuickConfigPopover() {
@@ -750,10 +789,10 @@ final class ArchiveViewController: NSViewController {
         activeQuickConfigPopover = KataGoQuickConfigPopoverController.present(from: kataQuickConfigBtn, store: store)
     }
     @objc private func runLocalKataGo() { Task { await store.archive.runArchiveLocalKataGoAnalysis() } }
+    @objc private func findAlternativeMoves() { Task { await store.archive.findArchiveAlternativeMoves() } }
     @objc private func runLocalFullScan() { store.archive.scanArchiveFullGameWithLocalKataGo() }
     @objc private func runKataGo() { Task { await store.archive.runArchiveKataGoJudgment() } }
     @objc private func loadJueyi() { Task { await store.archive.loadJueyiWinRateCurve() } }
-    @objc private func uploadSGF() { Task { await store.archive.uploadCurrentSGFToCloud() } }
 
     @objc private func exportAnnotatedSGFDialog() {
         guard let sgf = store.archive.activeSGF else {
@@ -781,12 +820,158 @@ final class ArchiveViewController: NSViewController {
         store.archive.toggleArchivePonder()
     }
 
+    @objc private func runHumanSLRankEstimate() {
+        if !isReviewPanelExpanded {
+            isReviewPanelExpanded = true
+        }
+        store.archive.runHumanSLRankEstimation()
+    }
+
+    @objc private func handleTsumegoFrameButton() {
+        if store.archive.activeTsumegoFrame != nil {
+            store.archive.clearTsumegoFrame()
+            return
+        }
+        let menu = NSMenu(title: "死活框定分析")
+        for bias in TsumegoKoThreatBias.allCases {
+            let item = NSMenuItem(
+                title: "框定局部死活（\(bias.displayName)）",
+                action: #selector(runTsumegoFrameWithBias(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = bias.rawValue
+            menu.addItem(item)
+        }
+        let origin = NSPoint(x: 0, y: tsumegoFrameBtn.bounds.height + 2)
+        menu.popUp(positioning: nil, at: origin, in: tsumegoFrameBtn)
+    }
+
+    @objc private func runTsumegoFrameWithBias(_ sender: NSMenuItem) {
+        let raw = sender.representedObject as? String ?? TsumegoKoThreatBias.neutral.rawValue
+        let bias = TsumegoKoThreatBias(rawValue: raw) ?? .neutral
+        Task { await store.archive.runTsumegoFramedAnalysis(koBias: bias) }
+    }
+
+    @objc private func showReviewQueueMenu() {
+        let menu = NSMenu(title: "后台复盘队列")
+
+        let enqueueCurrent = NSMenuItem(
+            title: "将当前打开棋谱加入后台队列",
+            action: #selector(enqueueCurrentArchiveSGF),
+            keyEquivalent: ""
+        )
+        enqueueCurrent.target = self
+        enqueueCurrent.isEnabled = store.archive.activeSGF != nil
+        menu.addItem(enqueueCurrent)
+
+        let enqueueFiles = NSMenuItem(
+            title: "批量导入多个本地 SGF 文件至队列…",
+            action: #selector(enqueueMultipleSGFFiles),
+            keyEquivalent: ""
+        )
+        enqueueFiles.target = self
+        menu.addItem(enqueueFiles)
+
+        let pauseItem = NSMenuItem(
+            title: store.reviewQueue.isPaused ? "恢复后台复盘队列" : "暂停后台复盘队列",
+            action: #selector(toggleReviewQueuePause),
+            keyEquivalent: ""
+        )
+        pauseItem.target = self
+        menu.addItem(pauseItem)
+
+        if store.reviewQueue.items.contains(where: { $0.status == .failed }) {
+            let retryItem = NSMenuItem(title: "重试失败任务", action: #selector(retryFailedReviewQueue), keyEquivalent: "")
+            retryItem.target = self
+            menu.addItem(retryItem)
+        }
+
+        if store.reviewQueue.completedCount > 0 {
+            let clearItem = NSMenuItem(title: "清理已完成记录", action: #selector(clearCompletedReviewQueue), keyEquivalent: "")
+            clearItem.target = self
+            menu.addItem(clearItem)
+        }
+
+        if !store.reviewQueue.items.isEmpty {
+            menu.addItem(.separator())
+            for item in store.reviewQueue.items.suffix(10).reversed() {
+                let title = "\(item.title) — \(item.progressSummary)"
+                let row = NSMenuItem(
+                    title: title,
+                    action: item.status == .completed ? #selector(openQueuedReviewItem(_:)) : nil,
+                    keyEquivalent: ""
+                )
+                row.target = self
+                row.representedObject = item.id.uuidString
+                menu.addItem(row)
+            }
+        }
+
+        let origin = NSPoint(x: 0, y: reviewQueueBtn.bounds.height + 2)
+        menu.popUp(positioning: nil, at: origin, in: reviewQueueBtn)
+    }
+
+    @objc private func enqueueCurrentArchiveSGF() {
+        guard let sgf = store.archive.activeSGF else { return }
+        let raw = store.archive.activeRawSGF.isEmpty ? sgf.serialize() : store.archive.activeRawSGF
+        let title = store.archive.selectedChessBook?.title ?? "\(sgf.blackPlayer) vs \(sgf.whitePlayer)"
+        _ = store.reviewQueue.enqueue(rawSGF: raw, title: title)
+    }
+
+    @objc private func enqueueMultipleSGFFiles() {
+        let panel = NSOpenPanel()
+        panel.title = "选择要加入后台复盘队列的 SGF 文件"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        if let sgfType = UTType(filenameExtension: "sgf") {
+            panel.allowedContentTypes = [sgfType, .plainText]
+        }
+        if panel.runModal() == .OK {
+            store.reviewQueue.enqueueFiles(panel.urls)
+        }
+    }
+
+    @objc private func toggleReviewQueuePause() {
+        store.reviewQueue.togglePaused()
+    }
+
+    @objc private func retryFailedReviewQueue() {
+        store.reviewQueue.retryFailed()
+    }
+
+    @objc private func clearCompletedReviewQueue() {
+        store.reviewQueue.clearCompleted()
+    }
+
+    @objc private func openQueuedReviewItem(_ sender: NSMenuItem) {
+        guard let rawID = sender.representedObject as? String,
+              let id = UUID(uuidString: rawID) else { return }
+        store.openCompletedQueueItemInArchive(id: id)
+    }
+
     @objc private func handleArchiveRegionButton() {
         if store.archive.archiveAnalysisRegion != nil && !store.archive.isSelectingArchiveRegion {
             store.archive.setArchiveAnalysisRegion(nil)
         } else {
             store.archive.toggleSelectingArchiveRegion()
         }
+    }
+
+    @objc private func toggleArchiveCandidatesLayer() {
+        store.play.setPlayOverlayLayer(.localCandidates, enabled: candidatesCheck.state == .on)
+    }
+
+    @objc private func toggleArchiveTerritoryLayer() {
+        let on = (territoryCheck.state == .on)
+        var layers = store.play.playOverlayLayers
+        if on {
+            layers.insert(.localTerritory)
+        } else {
+            layers.remove(.localTerritory)
+            layers.remove(.remoteTerritory)
+        }
+        store.play.setPlayOverlayLayers(layers)
     }
 
     @objc private func togglePolicyHeatmap() {
@@ -828,38 +1013,5 @@ final class ArchiveViewController: NSViewController {
         if panel.runModal() == .OK, let url = panel.url {
             Task { await store.archive.recognizeBoardPhoto(fileURL: url) }
         }
-    }
-}
-
-extension ArchiveViewController: NSTableViewDataSource, NSTableViewDelegate {
-    func numberOfRows(in tableView: NSTableView) -> Int {
-        store.archive.chessBooks.count
-    }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let book = store.archive.chessBooks[row]
-        let cell = NSView()
-        let players = UIFactory.label(
-            "\(book.blackNick) (\(book.blackRankDisplay)) vs \(book.whiteNick) (\(book.whiteRankDisplay))",
-            size: 12,
-            weight: .semibold
-        )
-        let resultPill = PillBadge(
-            text: book.resultSummary,
-            color: book.winner == 1 ? StudioTheme.jade : StudioTheme.indigo
-        )
-        let meta = UIFactory.label("\(book.moveNum) 手 · \(book.startTime.prefix(10))", size: 11, color: StudioTheme.secondaryText, monospacedDigits: true)
-        let bottomRow = UIFactory.hStack(spacing: 6, views: [resultPill, meta, UIFactory.spacer()])
-        let stack = UIFactory.vStack(spacing: 4, alignment: .leading, views: [players, bottomRow])
-        cell.addAutoLayoutSubview(stack)
-        stack.pinEdges(to: cell, insets: .init(top: 6, left: 6, bottom: 6, right: 6))
-        return cell
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        let row = tableView.selectedRow
-        guard row >= 0, row < store.archive.chessBooks.count else { return }
-        let book = store.archive.chessBooks[row]
-        Task { await store.archive.openChessBook(book) }
     }
 }

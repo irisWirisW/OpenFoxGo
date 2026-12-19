@@ -1,6 +1,99 @@
 import Foundation
 import YehuGoKit
 
+/// Multi-select workspace/mode scopes for automatic step-by-step AI analysis.
+struct AutoAnalyzeScenes: OptionSet, Codable, Equatable, Sendable {
+    let rawValue: Int
+
+    /// 对弈（包含在线实时对弈与本地摆棋 / 本地 AI 切磋）
+    static let play = AutoAnalyzeScenes(rawValue: 1 << 0)
+    /// 观战（在线直播观战）
+    static let spectate = AutoAnalyzeScenes(rawValue: 1 << 1)
+    /// 打谱（棋谱复盘与分支试下）
+    static let archive = AutoAnalyzeScenes(rawValue: 1 << 2)
+
+    static let all: AutoAnalyzeScenes = [.play, .spectate, .archive]
+    static let none: AutoAnalyzeScenes = []
+
+    static let orderedOptions: [(scene: AutoAnalyzeScenes, title: String)] = [
+        (.play, "对弈"),
+        (.spectate, "观战"),
+        (.archive, "打谱"),
+    ]
+
+    var summaryTitle: String {
+        let names = Self.orderedOptions.compactMap { contains($0.scene) ? $0.title : nil }
+        return names.isEmpty ? "已全部关闭" : names.joined(separator: "、")
+    }
+
+    init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(Int.self)
+        self.rawValue = raw & Self.all.rawValue
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue & Self.all.rawValue)
+    }
+}
+
+/// Multi-select board overlay layers for AI candidate moves and territory visualization.
+struct PlayOverlayLayers: OptionSet, Codable, Equatable, Sendable {
+    let rawValue: Int
+
+    /// 本地 KataGo 候选推荐选点
+    static let localCandidates = PlayOverlayLayers(rawValue: 1 << 0)
+    /// 本地 KataGo 领地归属色块
+    static let localTerritory = PlayOverlayLayers(rawValue: 1 << 1)
+    /// 远端野狐云局势领地色块
+    static let remoteTerritory = PlayOverlayLayers(rawValue: 1 << 2)
+
+    static let all: PlayOverlayLayers = [.localCandidates, .localTerritory, .remoteTerritory]
+    static let defaultLayers: PlayOverlayLayers = [.localCandidates, .localTerritory]
+    static let none: PlayOverlayLayers = []
+
+    static let orderedOptions: [(layer: PlayOverlayLayers, title: String)] = [
+        (.localCandidates, "推荐选点"),
+        (.localTerritory, "本地领地"),
+        (.remoteTerritory, "远端云领地"),
+    ]
+
+    var summaryTitle: String {
+        let names = Self.orderedOptions.compactMap { contains($0.layer) ? $0.title : nil }
+        return names.isEmpty ? "已隐藏" : names.joined(separator: "、")
+    }
+
+    static func fromLegacySourceRaw(_ raw: Int) -> PlayOverlayLayers {
+        switch raw {
+        case 0: return [.localCandidates, .localTerritory]
+        case 1: return [.localTerritory]
+        case 2: return [.remoteTerritory]
+        case 3: return .none
+        default: return .defaultLayers
+        }
+    }
+
+    init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(Int.self)
+        self.rawValue = raw & Self.all.rawValue
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue & Self.all.rawValue)
+    }
+}
+
 /// Persists Demo login inputs, account metadata, local KataGo config, and desktop board preferences
 /// locally with owner-only (`0600`) file permissions.
 struct SavedDemoCredentials: Codable, Equatable {
@@ -32,8 +125,12 @@ struct SavedDemoCredentials: Codable, Equatable {
     var autoReconnectEnabled: Bool = true
     var localAnalysisEnabled: Bool = true
     var remoteAnalysisEnabled: Bool = true
-    var autoAnalyzeEveryMove: Bool = true
-    var playOverlaySourceRaw: Int = 0
+    var autoAnalyzeScenes: AutoAnalyzeScenes = .all
+    var autoAnalyzeEveryMove: Bool {
+        get { !autoAnalyzeScenes.isEmpty }
+        set { autoAnalyzeScenes = newValue ? .all : .none }
+    }
+    var playOverlayLayers: PlayOverlayLayers = .defaultLayers
     var showPolicyHeatmap: Bool = false
     var showOwnershipStdev: Bool = false
     var showDeadStoneMarkers: Bool = true
@@ -51,6 +148,11 @@ struct SavedDemoCredentials: Codable, Equatable {
     var autoCheckUpdatesOnLaunch: Bool = true
     var skippedUpdateVersion: String = ""
     var lastUpdateCheckTimestamp: Double = 0
+
+    private enum LegacyCodingKeys: String, CodingKey {
+        case autoAnalyzeEveryMove
+        case playOverlaySourceRaw
+    }
 
     init() {}
 
@@ -82,8 +184,20 @@ struct SavedDemoCredentials: Codable, Equatable {
         autoReconnectEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoReconnectEnabled) ?? true
         localAnalysisEnabled = try c.decodeIfPresent(Bool.self, forKey: .localAnalysisEnabled) ?? true
         remoteAnalysisEnabled = try c.decodeIfPresent(Bool.self, forKey: .remoteAnalysisEnabled) ?? true
-        autoAnalyzeEveryMove = try c.decodeIfPresent(Bool.self, forKey: .autoAnalyzeEveryMove) ?? true
-        playOverlaySourceRaw = try c.decodeIfPresent(Int.self, forKey: .playOverlaySourceRaw) ?? 0
+        if let decodedScenes = try c.decodeIfPresent(AutoAnalyzeScenes.self, forKey: .autoAnalyzeScenes) {
+            autoAnalyzeScenes = decodedScenes.intersection(.all)
+        } else {
+            let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+            let legacyAuto = try legacy.decodeIfPresent(Bool.self, forKey: .autoAnalyzeEveryMove) ?? true
+            autoAnalyzeScenes = legacyAuto ? .all : .none
+        }
+        if let decodedLayers = try c.decodeIfPresent(PlayOverlayLayers.self, forKey: .playOverlayLayers) {
+            playOverlayLayers = decodedLayers.intersection(.all)
+        } else {
+            let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+            let legacySource = try legacy.decodeIfPresent(Int.self, forKey: .playOverlaySourceRaw) ?? 0
+            playOverlayLayers = PlayOverlayLayers.fromLegacySourceRaw(legacySource)
+        }
         showPolicyHeatmap = try c.decodeIfPresent(Bool.self, forKey: .showPolicyHeatmap) ?? false
         showOwnershipStdev = try c.decodeIfPresent(Bool.self, forKey: .showOwnershipStdev) ?? false
         showDeadStoneMarkers = try c.decodeIfPresent(Bool.self, forKey: .showDeadStoneMarkers) ?? true

@@ -116,6 +116,8 @@ final class GoBoardCanvasView: NSView {
         }
     }
     var aiCandidates: [AICandidateMove] = [] { didSet { needsDisplay = true } }
+    /// Deterministic Policy-vs-Search & relative-loss insights aligned with `aiCandidates`.
+    var aiCandidateInsights: [CandidateInsight] = [] { didSet { needsDisplay = true } }
     /// The side-to-move that `aiCandidates` (and their hover PV sequences) belong to.
     /// Kept separate from `nextStoneColor` so spectating / opponent-turn PV stones still render with the true side-to-move.
     var aiCandidatesColor: GoStoneColor? { didSet { needsDisplay = true } }
@@ -242,6 +244,7 @@ final class GoBoardCanvasView: NSView {
         analysisRegionRect: BoardRegionCrop? = nil,
         isSelectingAnalysisRegion: Bool = false,
         aiCandidates: [AICandidateMove] = [],
+        aiCandidateInsights: [CandidateInsight] = [],
         aiCandidatesColor: GoStoneColor? = nil,
         pvMaxLength: Int = 10,
         hoverPVMode: BoardHoverPVMode = .automatic,
@@ -264,6 +267,7 @@ final class GoBoardCanvasView: NSView {
         self.analysisRegionRect = analysisRegionRect
         self.isSelectingAnalysisRegion = isSelectingAnalysisRegion
         self.aiCandidates = aiCandidates
+        self.aiCandidateInsights = aiCandidateInsights
         self.aiCandidatesColor = aiCandidatesColor
         self.pvMaxLength = max(1, min(25, pvMaxLength))
         self.hoverPVMode = hoverPVMode
@@ -974,11 +978,43 @@ final class GoBoardCanvasView: NSView {
         }
 
         // 8. Optional AI candidate markers (KataGo / JueYi)
-        // `isPlacementMode`, `visibleCandidates`, `hoveredCandidate`, `shouldShowHoverPV` computed above in step 5a.
+        // Encodes relative score loss (emerald/indigo/amber/vermilion), visit-share confidence opacity & arc,
+        // and deterministic Policy-vs-Search diagnostic badges (tesuji ★ / trap warning !).
         let resolvedCandidateColor = aiCandidatesColor ?? nextStoneColor
         let badgeRingColor: NSColor = (resolvedCandidateColor == .black)
             ? NSColor(white: 0.08, alpha: 0.88)
             : NSColor.white.withAlphaComponent(0.94)
+
+        let effectiveInsights: [CandidateInsight] = {
+            if !aiCandidateInsights.isEmpty {
+                return aiCandidateInsights
+            }
+            guard !visibleCandidates.isEmpty else { return [] }
+            let sumVisits = max(1, visibleCandidates.reduce(0) { $0 + max(0, $1.visits) })
+            return CandidateInsightAnalyzer.analyze(
+                candidates: visibleCandidates,
+                currentPlayer: resolvedCandidateColor ?? .black,
+                rootVisits: sumVisits,
+                policyGrid: policyGrid
+            )
+        }()
+        let insightByID: [String: CandidateInsight] = Dictionary(
+            uniqueKeysWithValues: effectiveInsights.map { ($0.candidate.id, $0) }
+        )
+
+        func candidateFillColor(for cand: AICandidateMove, insight: CandidateInsight?) -> NSColor {
+            guard let insight else {
+                return cand.rank == 1 ? StudioTheme.jade : (cand.rank == 2 ? StudioTheme.indigo : StudioTheme.amber)
+            }
+            switch insight.lossTier {
+            case .best: return StudioTheme.jade
+            case .good: return StudioTheme.indigo
+            case .slightLoss: return StudioTheme.amber
+            case .mistake: return StudioTheme.vermilion
+            @unknown default:
+                return cand.rank == 1 ? StudioTheme.jade : StudioTheme.amber
+            }
+        }
 
         for cand in visibleCandidates {
             guard geo.contains(x: cand.x, y: cand.y) else { continue }
@@ -987,28 +1023,71 @@ final class GoBoardCanvasView: NSView {
             // so the user's own placement ghost stone renders cleanly on top without obstruction.
             if isHovered && isPlacementMode && !shouldShowHoverPV { continue }
 
+            let insight = insightByID[cand.id]
             let c = geo.point(x: cand.x, y: cand.y)
             let r: CGFloat = isPlacementMode
                 ? stoneRadius * 0.68
-                : stoneRadius * (isHovered ? 0.84 : 0.76)
+                : stoneRadius * (isHovered ? 0.86 : 0.76)
             let badgeRect = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-            let fill = cand.rank == 1 ? StudioTheme.jade : (cand.rank == 2 ? StudioTheme.indigo : StudioTheme.amber)
-            let fillAlpha: CGFloat = isPlacementMode ? 0.68 : (isHovered ? 0.92 : 0.78)
+            let fill = candidateFillColor(for: cand, insight: insight)
+            let visitShare = CGFloat(insight?.visitShare ?? (cand.rank == 1 ? 1.0 : 0.5))
+            let confidenceScale = 0.44 + 0.56 * sqrt(max(0.0, min(1.0, visitShare)))
+            let baseAlpha: CGFloat = isPlacementMode ? 0.72 : 0.88
+            let fillAlpha: CGFloat = isHovered ? 0.94 : max(0.38, min(0.92, baseAlpha * confidenceScale))
+
             ctx.setFillColor(fill.withAlphaComponent(fillAlpha).cgColor)
             ctx.fillEllipse(in: badgeRect)
-            ctx.setStrokeColor(badgeRingColor.cgColor)
-            ctx.setLineWidth(isPlacementMode ? 1.4 : (isHovered ? 2.2 : 1.6))
+            ctx.setStrokeColor(badgeRingColor.withAlphaComponent(isHovered ? 0.96 : max(0.45, confidenceScale)).cgColor)
+            ctx.setLineWidth(isPlacementMode ? 1.4 : (isHovered ? 2.2 : 1.5))
             ctx.strokeEllipse(in: badgeRect)
+
+            // Subtle outer visit-share confidence arc for non-saturated candidates during inspection
+            if !isPlacementMode && visitShare > 0.05 && visitShare < 0.98 {
+                let startAngle = -CGFloat.pi / 2
+                let endAngle = startAngle + CGFloat.pi * 2 * visitShare
+                ctx.saveGState()
+                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.88).cgColor)
+                ctx.setLineWidth(1.8)
+                ctx.addArc(center: c, radius: r + 1.2, startAngle: startAngle, endAngle: endAngle, clockwise: false)
+                ctx.strokePath()
+                ctx.restoreGState()
+            }
 
             let pct = String(format: "%.0f", cand.winRatePercent) as NSString
             let pctAttrs = CanvasText.attributes(
                 size: max(7.5, r * 0.78),
                 weight: .bold,
                 kind: .monospacedDigits,
-                color: NSColor.white
+                color: NSColor.white.withAlphaComponent(isHovered ? 1.0 : max(0.76, confidenceScale))
             )
             let sz = pct.size(withAttributes: pctAttrs)
             pct.draw(at: CGPoint(x: c.x - sz.width / 2, y: c.y - sz.height / 2), withAttributes: pctAttrs)
+
+            // Policy-vs-Search diagnostic corner pip (tesuji ★ / trap warning !)
+            if let tag = insight?.tag, (tag == .tesuji || tag == .trapWarning) {
+                let pipR = max(3.8, r * 0.34)
+                let pipCenter = CGPoint(x: c.x + r * 0.68, y: c.y - r * 0.68)
+                let pipRect = CGRect(x: pipCenter.x - pipR, y: pipCenter.y - pipR, width: pipR * 2, height: pipR * 2)
+                let pipColor: NSColor = (tag == .tesuji)
+                    ? NSColor(srgbRed: 0.96, green: 0.74, blue: 0.12, alpha: 0.98)
+                    : StudioTheme.vermilion
+                ctx.saveGState()
+                ctx.setFillColor(pipColor.cgColor)
+                ctx.fillEllipse(in: pipRect)
+                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.95).cgColor)
+                ctx.setLineWidth(1.0)
+                ctx.strokeEllipse(in: pipRect)
+                let glyph = (tag == .tesuji ? "★" : "!") as NSString
+                let glyphAttrs = CanvasText.attributes(
+                    size: max(6.5, pipR * 1.4),
+                    weight: .heavy,
+                    kind: .system,
+                    color: NSColor.white
+                )
+                let gsz = glyph.size(withAttributes: glyphAttrs)
+                glyph.draw(at: CGPoint(x: pipCenter.x - gsz.width / 2, y: pipCenter.y - gsz.height / 2), withAttributes: glyphAttrs)
+                ctx.restoreGState()
+            }
         }
 
         // 8b. Hover placement ghost stone (always above candidate markers when not expanding PV)
@@ -1027,7 +1106,7 @@ final class GoBoardCanvasView: NSView {
             ctx.fillEllipse(in: ghostRect)
 
             if let hc = hoveredCandidate {
-                let rankColor = hc.rank == 1 ? StudioTheme.jade : (hc.rank == 2 ? StudioTheme.indigo : StudioTheme.amber)
+                let rankColor = candidateFillColor(for: hc, insight: insightByID[hc.id])
                 ctx.setStrokeColor(rankColor.withAlphaComponent(0.95).cgColor)
                 ctx.setLineWidth(2.1)
                 ctx.strokeEllipse(in: ghostRect)
@@ -1048,9 +1127,11 @@ final class GoBoardCanvasView: NSView {
             }
         }
 
-        // 9. Hover PV (Principal Variation) ghost sequence
+        // 9. Hover PV (Principal Variation) ghost sequence with pvVisits confidence encoding
         // In active placement mode (`hoverPVMode == .optionKey`), only expands when holding Option (⌥).
         if shouldShowHoverPV, let hovered = hoveredCandidate, !hovered.pv.isEmpty {
+            let hoveredInsight = insightByID[hovered.id]
+            let stepConfs = hoveredInsight?.pvStepConfidences ?? []
             var pvColor = resolvedCandidateColor ?? .black
             var usedCoords = Set<Int>()
             for (idx, gtp) in hovered.pv.prefix(max(1, pvMaxLength)).enumerated() {
@@ -1062,29 +1143,38 @@ final class GoBoardCanvasView: NSView {
                 guard !usedCoords.contains(key) else { continue }
                 usedCoords.insert(key)
 
+                let conf = CGFloat(idx < stepConfs.count ? stepConfs[idx] : (idx == 0 ? 1.0 : 0.72))
                 let c = geo.point(x: pt.x, y: pt.y)
                 let pvRect = CGRect(x: c.x - stoneRadius, y: c.y - stoneRadius, width: stoneRadius * 2, height: stoneRadius * 2)
-                let alpha: CGFloat = idx == 0 ? 0.84 : 0.70
+                let alpha: CGFloat = idx == 0 ? 0.88 : max(0.36, min(0.84, 0.30 + 0.54 * conf))
                 let fillColor = (pvColor == .black)
                     ? NSColor(white: 0.12, alpha: alpha)
                     : NSColor(white: 0.97, alpha: alpha)
                 ctx.setFillColor(fillColor.cgColor)
                 ctx.fillEllipse(in: pvRect)
                 ctx.saveGState()
-                ctx.setStrokeColor(StudioTheme.jade.withAlphaComponent(idx == 0 ? 0.92 : 0.78).cgColor)
-                ctx.setLineWidth(idx == 0 ? 2.0 : 1.2)
+                let strokeColor = (idx == 0)
+                    ? candidateFillColor(for: hovered, insight: hoveredInsight).withAlphaComponent(0.94)
+                    : StudioTheme.jade.withAlphaComponent(max(0.40, 0.30 + 0.62 * conf))
+                ctx.setStrokeColor(strokeColor.cgColor)
+                ctx.setLineWidth(idx == 0 ? 2.1 : (conf >= 0.72 ? 1.5 : 1.1))
                 if idx > 0 {
-                    ctx.setLineDash(phase: 0, lengths: [3.5, 2.5])
+                    if conf < 0.48 {
+                        ctx.setLineDash(phase: 0, lengths: [2.0, 3.0])
+                    } else if conf < 0.72 {
+                        ctx.setLineDash(phase: 0, lengths: [4.0, 2.2])
+                    }
                 }
                 ctx.strokeEllipse(in: pvRect)
                 ctx.restoreGState()
 
                 let stepStr = "\(idx + 1)" as NSString
+                let textAlpha = idx == 0 ? 1.0 : max(0.55, conf)
                 let stepAttrs = CanvasText.attributes(
                     size: max(8, stoneRadius * 0.84),
                     weight: .bold,
                     kind: .monospacedDigits,
-                    color: pvColor == .black ? NSColor.white : NSColor.black
+                    color: (pvColor == .black ? NSColor.white : NSColor.black).withAlphaComponent(textAlpha)
                 )
                 let sz = stepStr.size(withAttributes: stepAttrs)
                 stepStr.draw(at: CGPoint(x: c.x - sz.width / 2, y: c.y - sz.height / 2), withAttributes: stepAttrs)
@@ -1126,7 +1216,7 @@ final class GoBoardCanvasView: NSView {
             ctx.restoreGState()
         }
 
-        // 11. Selecting-region hint pill or PASS AI recommendation pill at top of board
+        // 11. Selecting-region hint pill, hovered Policy-vs-Search diagnostic pill, or PASS AI recommendation pill
         if isSelectingAnalysisRegion {
             drawTopPillBanner(
                 in: ctx,
@@ -1134,6 +1224,14 @@ final class GoBoardCanvasView: NSView {
                 text: "拖拽框选局部计算区域（单击自动选 5×5 局部）",
                 fillColor: StudioTheme.jade
             )
+        } else if let hovered = hoveredCandidate,
+                  let insight = insightByID[hovered.id],
+                  (insight.tag == .tesuji || insight.tag == .trapWarning) {
+            let coord = hovered.coordLabel(boardSize: boardSize)
+            let badge = insight.tag.displayBadge ?? ""
+            let banner = "\(coord) · \(badge)：\(insight.shortExplanation)"
+            let fill = (insight.tag == .tesuji) ? StudioTheme.jade : StudioTheme.vermilion
+            drawTopPillBanner(in: ctx, boardRect: rect, text: banner, fillColor: fill)
         } else if let passCand = aiCandidates.first(where: { $0.isPass }) {
             let rankTag = passCand.rank == 1 ? "AI 首选停着 (PASS)" : "AI 候选 #\(passCand.rank) 停着 (PASS)"
             let label = String(format: "%@ · 胜率 %.1f%%", rankTag, passCand.winRatePercent)

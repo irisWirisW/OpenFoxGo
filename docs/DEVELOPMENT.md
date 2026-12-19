@@ -29,7 +29,7 @@
 
 ## 2. 仓库目录与模块边界
 
-本项目仅开源 **macOS 原生桌面界面与交互状态层**，底层通信协议、棋盘规则引擎与本地 KataGo 进程驱动按架构独立编译为两个单架构二进制框架：
+本项目仅开源 **macOS 原生桌面界面与交互状态层**，底层通信协议、棋盘规则引擎与本地 KataGo 进程驱动按架构独立编译为两个单架构二进制框架（公开 Swift API、并发模型与调用示例详见 **[YehuGoKit 框架使用指南](YEHUGOKIT_SDK.md)**）：
 - `Frameworks/YehuGoKit-arm64.xcframework`：**主工程默认使用**（面向 Apple Silicon）。
 - `Frameworks/YehuGoKit-x86_64.xcframework`：供有 Intel (`x86_64`) 构建需求的开发者自行切换（在 `Package.swift` 中将 `defaultFrameworkArch` 改为 `"x86_64"`，或在命令行传入环境变量 `YEHUGOKIT_ARCH=x86_64`）。
 
