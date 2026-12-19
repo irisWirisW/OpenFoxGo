@@ -1,6 +1,6 @@
 cask "openfoxgo" do
-  version "0.1.1"
-  sha256 "ef8a02d2c1ef5cfb374f332350b756323335bdfc236a0363f71bd32c1a47f651"
+  version "0.1.2"
+  sha256 "e50f17be3bd4b10cfd68ce5d222958899be80d53c3a8c21ad00c84294ec0fd4e"
 
   url "https://github.com/irisWirisW/OpenFoxGo/releases/download/v#{version}/OpenFoxGo-#{version}-macOS-arm64.dmg"
   name "OpenFoxGo"
