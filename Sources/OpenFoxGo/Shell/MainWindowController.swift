@@ -42,6 +42,20 @@ final class MainWindowController: NSWindowController {
     private let toastLabel = UIFactory.label("", size: 12, weight: .medium, lines: 2)
     private var toastDismissTask: Task<Void, Never>?
 
+    // Global invite / match prompt overlay (shown when user is on a Review room where Lobby/Play banners are hidden)
+    private enum GlobalPromptKind {
+        case matchConfirm
+        case ruleConfirm
+        case autoInviteMakeRule
+        case outgoingInvite
+    }
+    private var activeGlobalPromptKind: GlobalPromptKind?
+    private let globalInviteCard = CardView()
+    private let globalInviteLabel = UIFactory.label("", size: 12, weight: .semibold, lines: 2)
+    private let globalInviteSecondaryBtn = UIFactory.button(title: "修改规则…", controlSize: .small)
+    private let globalInviteDeclineBtn = UIFactory.button(title: "拒绝", destructive: true, controlSize: .small)
+    private let globalInviteAcceptBtn = UIFactory.button(title: "同意", prominent: true, controlSize: .small)
+
     private var diagnosticsWindowController: DiagnosticsWindowController?
     private var settingsWindowController: SettingsWindowController?
     private var kataGoConfigWindowController: KataGoConfigWindowController?
@@ -135,9 +149,17 @@ final class MainWindowController: NSWindowController {
         lobbyVC = LobbyViewController(
             store: store,
             onOpenLogin: { [weak self] in self?.presentLoginSheet() },
-            onOpenChallengeSheet: { [weak self] in self?.presentChallengeSheet() }
+            onOpenChallengeSheet: { [weak self] in self?.presentChallengeSheet() },
+            onOpenInvitePlayerSheet: { [weak self] target in self?.presentInvitePlayerSheet(target: target) },
+            onOpenCounterRuleSheet: { [weak self] confirm in self?.presentCounterRuleSheet(confirm: confirm) }
         )
         boardRoomVC = PlayViewController(store: store)
+        boardRoomVC.onOpenInvitePlayerSheet = { [weak self] target in
+            self?.presentInvitePlayerSheet(target: target)
+        }
+        boardRoomVC.onOpenCounterRuleSheet = { [weak self] confirm in
+            self?.presentCounterRuleSheet(confirm: confirm)
+        }
         reviewRoomVC = ArchiveViewController(store: store)
     }
 
@@ -212,6 +234,33 @@ final class MainWindowController: NSWindowController {
             toastCard.bottomAnchor.constraint(equalTo: contentHostVC.view.safeAreaLayoutGuide.bottomAnchor, constant: -20),
             toastCard.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
         ])
+
+        // Global invite / match banner (visible only on Review tabs)
+        globalInviteCard.cornerRadius = 10
+        globalInviteCard.fillColor = NSColor.windowBackgroundColor.withAlphaComponent(0.96)
+        globalInviteCard.borderColor = StudioTheme.indigo.withAlphaComponent(0.45)
+        globalInviteCard.isHidden = true
+
+        globalInviteSecondaryBtn.target = self
+        globalInviteSecondaryBtn.action = #selector(handleGlobalInviteSecondary)
+        globalInviteDeclineBtn.target = self
+        globalInviteDeclineBtn.action = #selector(handleGlobalInviteDecline)
+        globalInviteAcceptBtn.target = self
+        globalInviteAcceptBtn.action = #selector(handleGlobalInviteAccept)
+
+        let globalRow = UIFactory.hStack(spacing: 8, alignment: .centerY, views: [
+            globalInviteLabel, UIFactory.spacer(), globalInviteSecondaryBtn, globalInviteDeclineBtn, globalInviteAcceptBtn,
+        ])
+        globalInviteCard.addAutoLayoutSubview(globalRow)
+        globalRow.pinEdges(to: globalInviteCard, insets: .init(top: 8, left: 12, bottom: 8, right: 12))
+
+        contentHostVC.view.addSubview(globalInviteCard, positioned: .below, relativeTo: toastCard)
+        globalInviteCard.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            globalInviteCard.topAnchor.constraint(equalTo: contentHostVC.view.topAnchor, constant: 10),
+            globalInviteCard.leadingAnchor.constraint(equalTo: contentHostVC.view.leadingAnchor, constant: 18),
+            globalInviteCard.trailingAnchor.constraint(equalTo: contentHostVC.view.trailingAnchor, constant: -18),
+        ])
     }
 
     private func bindStore() {
@@ -268,7 +317,10 @@ final class MainWindowController: NSWindowController {
         let onlineTotal = max(Int(store.community.lobbyOnlineTotalCount), store.community.lobbyOnlineUsers.count)
         let lobbyBadgeText: String?
         let lobbyBadgeColor: NSColor
-        if unreadDM > 0 {
+        if store.play.pendingRuleConfirm != nil {
+            lobbyBadgeText = "约战"
+            lobbyBadgeColor = StudioTheme.indigo
+        } else if unreadDM > 0 {
             lobbyBadgeText = "\(unreadDM)私信"
             lobbyBadgeColor = StudioTheme.vermilion
         } else if store.context.isConnectedFGW && onlineTotal > 0 {
@@ -315,9 +367,103 @@ final class MainWindowController: NSWindowController {
                 child.removeFromParent()
             }
             contentHostVC.addChild(targetVC)
-            contentHostVC.view.addSubview(targetVC.view, positioned: .below, relativeTo: toastCard)
+            contentHostVC.view.addSubview(targetVC.view, positioned: .below, relativeTo: globalInviteCard)
             targetVC.view.pinEdges(to: contentHostVC.view)
             currentDisplayedVC = targetVC
+        }
+        renderGlobalInviteBanner()
+    }
+
+    private func renderGlobalInviteBanner() {
+        guard currentDisplayedVC === reviewRoomVC else {
+            activeGlobalPromptKind = nil
+            globalInviteCard.isHidden = true
+            return
+        }
+        globalInviteSecondaryBtn.isHidden = true
+        globalInviteAcceptBtn.isHidden = false
+        globalInviteDeclineBtn.isHidden = false
+
+        if let mc = store.play.pendingMatchConfirm {
+            activeGlobalPromptKind = .matchConfirm
+            let rankStr = FoxRankFormatter.formatGrade(Int(mc.grade))
+            globalInviteLabel.stringValue = "匹配成功：\(mc.nickname)（\(rankStr)），是否立即开局？"
+            globalInviteAcceptBtn.title = "接受开局"
+            globalInviteDeclineBtn.title = "拒绝"
+            globalInviteCard.borderColor = StudioTheme.amber.withAlphaComponent(0.45)
+            globalInviteCard.isHidden = false
+        } else if let rc = store.play.pendingRuleConfirm {
+            activeGlobalPromptKind = .ruleConfirm
+            let info = store.play.formatRuleConfirmSummary(rc)
+            globalInviteLabel.stringValue = "\(info.title) · \(info.detail)"
+            globalInviteSecondaryBtn.title = "修改规则…"
+            globalInviteSecondaryBtn.isHidden = !info.canChangeRule
+            globalInviteAcceptBtn.title = "接受并进房"
+            globalInviteDeclineBtn.title = "婉拒"
+            globalInviteCard.borderColor = StudioTheme.indigo.withAlphaComponent(0.48)
+            globalInviteCard.isHidden = false
+        } else if let mr = store.play.pendingAutoInviteMakeRule {
+            activeGlobalPromptKind = .autoInviteMakeRule
+            let oppName = mr.inviteUsers.first(where: { $0.uid != store.context.myUID })?.nickname ?? "棋友"
+            globalInviteLabel.stringValue = "已匹配 \(oppName)，请确认规则开局"
+            globalInviteAcceptBtn.title = "确认开局"
+            globalInviteDeclineBtn.title = "取消"
+            globalInviteCard.borderColor = StudioTheme.amber.withAlphaComponent(0.45)
+            globalInviteCard.isHidden = false
+        } else if let outgoing = store.play.outgoingInvite {
+            activeGlobalPromptKind = .outgoingInvite
+            globalInviteLabel.stringValue = "正在等待 \(outgoing.targetName) 应答约战（剩余 \(outgoing.remainingSeconds)s）· \(outgoing.rule.summaryText)"
+            globalInviteSecondaryBtn.title = "复制邀请码"
+            globalInviteSecondaryBtn.isHidden = outgoing.roomCode.isEmpty
+            globalInviteAcceptBtn.isHidden = true
+            globalInviteDeclineBtn.title = "取消邀请"
+            globalInviteCard.borderColor = StudioTheme.jade.withAlphaComponent(0.45)
+            globalInviteCard.isHidden = false
+        } else {
+            activeGlobalPromptKind = nil
+            globalInviteCard.isHidden = true
+        }
+    }
+
+    @objc private func handleGlobalInviteSecondary() {
+        guard let kind = activeGlobalPromptKind else { return }
+        switch kind {
+        case .ruleConfirm:
+            if let rc = store.play.pendingRuleConfirm {
+                presentCounterRuleSheet(confirm: rc)
+            }
+        case .outgoingInvite:
+            if let code = store.play.outgoingInvite?.roomCode, !code.isEmpty {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(code, forType: .string)
+                store.context.showToast("已复制邀请码 \(code)")
+            }
+        default:
+            break
+        }
+    }
+
+    @objc private func handleGlobalInviteAccept() {
+        guard let kind = activeGlobalPromptKind else { return }
+        Task {
+            switch kind {
+            case .matchConfirm: await store.play.answerAutoMatchConfirm(accept: true)
+            case .ruleConfirm: await store.play.answerGameRuleConfirm(accept: true)
+            case .autoInviteMakeRule: await store.play.answerAutoInviteMakeRule(accept: true)
+            case .outgoingInvite: break
+            }
+        }
+    }
+
+    @objc private func handleGlobalInviteDecline() {
+        guard let kind = activeGlobalPromptKind else { return }
+        Task {
+            switch kind {
+            case .matchConfirm: await store.play.answerAutoMatchConfirm(accept: false)
+            case .ruleConfirm: await store.play.answerGameRuleConfirm(accept: false)
+            case .autoInviteMakeRule: await store.play.answerAutoInviteMakeRule(accept: false)
+            case .outgoingInvite: await store.play.cancelActiveInvite()
+            }
         }
     }
 
@@ -391,7 +537,24 @@ final class MainWindowController: NSWindowController {
     }
 
     func presentChallengeSheet() {
+        guard window?.attachedSheet == nil else { return }
         let sheet = ChallengeSheetController(store: store)
+        contentHostVC.presentAsSheet(sheet)
+    }
+
+    func presentInvitePlayerSheet(target: InviteTargetPlayer) {
+        if !store.context.isConnectedFGW {
+            presentLoginSheet()
+            return
+        }
+        guard window?.attachedSheet == nil else { return }
+        let sheet = InvitePlayerSheetController(store: store, mode: .invite(target: target))
+        contentHostVC.presentAsSheet(sheet)
+    }
+
+    func presentCounterRuleSheet(confirm: GameRuleConfirmNotify) {
+        guard window?.attachedSheet == nil else { return }
+        let sheet = InvitePlayerSheetController(store: store, mode: .counterPropose(confirm: confirm))
         contentHostVC.presentAsSheet(sheet)
     }
 
@@ -401,6 +564,12 @@ final class MainWindowController: NSWindowController {
         let shouldTrigger = triggerCheck && store.updates.availableRelease == nil
         let sheet = UpdateSheetController(store: store, triggerCheckOnAppear: shouldTrigger)
         contentHostVC.presentAsSheet(sheet)
+    }
+
+    func presentShortcutHelpSheet() {
+        window?.makeKeyAndOrderFront(nil)
+        guard window?.attachedSheet == nil else { return }
+        contentHostVC.presentAsSheet(ShortcutHelpSheetController())
     }
 
     func showDiagnosticsWindow(initialTab: Int? = nil) {

@@ -207,12 +207,55 @@ final class BackgroundReviewQueueStore {
         return item
     }
 
-    func enqueueFiles(_ urls: [URL]) {
-        var added = 0
+    /// Recursively discovers all `.sgf` files from a mix of individual file URLs and directories.
+    static func discoverSGFFiles(in urls: [URL]) -> [URL] {
+        var found: [URL] = []
+        var seen = Set<String>()
+        let fm = FileManager.default
         for url in urls {
-            let text: String? = (try? String(contentsOf: url, encoding: .utf8))
-                ?? (try? String(contentsOf: url, encoding: .isoLatin1))
-            guard let text else { continue }
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+            if isDir.boolValue {
+                if let enumerator = fm.enumerator(
+                    at: url,
+                    includingPropertiesForKeys: [.isRegularFileKey],
+                    options: [.skipsHiddenFiles]
+                ) {
+                    for case let fileURL as URL in enumerator {
+                        guard fileURL.pathExtension.lowercased() == "sgf" else { continue }
+                        let key = fileURL.standardizedFileURL.path
+                        if seen.insert(key).inserted {
+                            found.append(fileURL)
+                        }
+                    }
+                }
+            } else {
+                let key = url.standardizedFileURL.path
+                if seen.insert(key).inserted {
+                    found.append(url)
+                }
+            }
+        }
+        return found.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+    }
+
+    /// Reads an SGF file with UTF-8 → GB18030 → ISO-Latin-1 encoding fallback.
+    static func decodeSGFText(from url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+        ))
+        return String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: gb18030)
+            ?? String(data: data, encoding: .isoLatin1)
+    }
+
+    @discardableResult
+    func enqueueFiles(_ urls: [URL]) -> Int {
+        let sgfURLs = Self.discoverSGFFiles(in: urls)
+        var added = 0
+        for url in sgfURLs {
+            guard let text = Self.decodeSGFText(from: url) else { continue }
             let name = url.deletingPathExtension().lastPathComponent
             if enqueue(rawSGF: text, title: name) != nil {
                 added += 1
@@ -220,7 +263,10 @@ final class BackgroundReviewQueueStore {
         }
         if added > 1 {
             context.showToast("已批量加入 \(added) 局 SGF 至后台复盘队列")
+        } else if added == 0 && !urls.isEmpty {
+            context.showToast("所选路径中未找到有效 SGF 棋谱", isError: true)
         }
+        return added
     }
 
     func togglePaused() {

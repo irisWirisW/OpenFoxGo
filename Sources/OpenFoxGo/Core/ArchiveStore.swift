@@ -1,6 +1,27 @@
 import AppKit
 import YehuGoKit
 
+/// Interactive board annotation tool for the SGF Review Room editor.
+enum SGFBoardMarkupTool: Int, CaseIterable, Equatable, Sendable {
+    case none = 0
+    case triangle = 1
+    case square = 2
+    case circle = 3
+    case letter = 4
+    case erase = 5
+
+    var displayName: String {
+        switch self {
+        case .none: return "落子"
+        case .triangle: return "△"
+        case .square: return "□"
+        case .circle: return "○"
+        case .letter: return "A-Z"
+        case .erase: return "擦除"
+        }
+    }
+}
+
 @MainActor
 final class ArchiveStore {
     let context: AppContext
@@ -57,11 +78,14 @@ final class ArchiveStore {
     private var jueyiPollTask: Task<Void, Never>?
     var aiStudyNote: String = ""
 
-    // Archive Try-Variation (试下分支) & Auto-Play
+    // Archive Try-Variation (试下分支) & Auto-Play & SGF Variation Tree Editor
     var variationBaseMoveIndex: Int?
+    var variationBaseTreePath: [Int]?
     var variationEngine: GoBoardEngine?
     var variationMoves: [GoMove] = []
     var isInArchiveVariation: Bool { variationBaseMoveIndex != nil && !variationMoves.isEmpty }
+    var currentTreePath: [Int] = []
+    var activeMarkupTool: SGFBoardMarkupTool = .none
     var isAutoPlayingArchive: Bool = false
     var autoPlayIntervalSeconds: Double = 1.0
 
@@ -115,8 +139,10 @@ final class ArchiveStore {
         isAnalyzingPosition = false
         localKataGoScanProgress = (0, 0)
         variationBaseMoveIndex = nil
+        variationBaseTreePath = nil
         variationEngine = nil
         variationMoves = []
+        currentTreePath = []
         jueyiPoints = []
         archiveRemotePoints = []
         jueyiReport = nil
@@ -333,8 +359,10 @@ final class ArchiveStore {
         archiveLocalAnalysis = nil
         resetArchiveAnalysisCache()
         variationBaseMoveIndex = nil
+        variationBaseTreePath = nil
         variationEngine = nil
         variationMoves = []
+        currentTreePath = []
         jueyiPoints = []
         archiveRemotePoints = []
         jueyiReport = nil
@@ -372,8 +400,10 @@ final class ArchiveStore {
         archiveLocalAnalysis = nil
         resetArchiveAnalysisCache()
         variationBaseMoveIndex = nil
+        variationBaseTreePath = nil
         variationEngine = nil
         variationMoves = []
+        currentTreePath = []
         jueyiPoints = []
         archiveRemotePoints = []
         jueyiReport = nil
@@ -445,8 +475,52 @@ final class ArchiveStore {
         return summary.evaluatedTurnCount > 0 ? summary : nil
     }
 
-    var canStepBackward: Bool { activeSGF != nil && currentMoveIndex > 0 }
-    var canStepForward: Bool { currentMoveIndex < (activeSGF?.moves.count ?? 0) }
+    var isOnMainlineBranch: Bool {
+        currentTreePath.allSatisfy { $0 == 0 }
+    }
+
+    var currentVariationNode: SGFVariationNode? {
+        activeSGF?.node(atPath: currentTreePath)
+    }
+
+    var currentNodeComment: String {
+        currentVariationNode?.comment ?? ""
+    }
+
+    var currentNodeMarkup: SGFNodeMarkup {
+        isInArchiveVariation ? SGFNodeMarkup() : (currentVariationNode?.markup ?? SGFNodeMarkup())
+    }
+
+    var variationBranchCount: Int {
+        activeSGF?.variationBranchCount ?? 0
+    }
+
+    /// Child continuations available from the current SGF tree node.
+    var availableChildBranches: [(index: Int, title: String)] {
+        guard let sgf = activeSGF, let node = currentVariationNode else { return [] }
+        return node.children.enumerated().map { idx, child in
+            let moveText: String = {
+                guard let m = child.move else { return "空节点" }
+                if let x = m.x, let y = m.y {
+                    let pt = GoBoardPoint(x: x, y: y).displayLabel(boardSize: sgf.boardSize)
+                    return "\(m.color == .black ? "黑" : "白") \(pt)"
+                }
+                return "\(m.color == .black ? "黑" : "白") 虚手"
+            }()
+            let prefix = idx == 0 ? (isOnMainlineBranch ? "主线" : "续着") : "变化 \(idx)"
+            return (idx, "\(prefix) · \(moveText)")
+        }
+    }
+
+    var canStepBackward: Bool {
+        activeSGF != nil && (isOnMainlineBranch ? currentMoveIndex > 0 : !currentTreePath.isEmpty)
+    }
+    var canStepForward: Bool {
+        if isOnMainlineBranch {
+            return currentMoveIndex < (activeSGF?.moves.count ?? 0)
+        }
+        return !(currentVariationNode?.children.isEmpty ?? true)
+    }
 
     @discardableResult
     func navigateArchive(_ command: BoardNavigation) -> Bool {
@@ -456,6 +530,8 @@ final class ArchiveStore {
                 toggleSelectingArchiveRegion()
             } else if isInArchiveVariation {
                 resetArchiveVariation()
+            } else if !isOnMainlineBranch {
+                switchToMainlineBranch()
             } else if isAutoPlayingArchive {
                 stopArchiveAutoPlay()
             } else {
@@ -463,18 +539,249 @@ final class ArchiveStore {
             }
         case .step(let offset):
             guard offset != 0, offset < 0 ? canStepBackward : canStepForward else { return false }
-            seekArchiveMove(currentMoveIndex + offset, playSound: offset == 1)
+            if !isOnMainlineBranch {
+                if offset < 0 {
+                    let steps = min(abs(offset), currentTreePath.count)
+                    replayTreePath(Array(currentTreePath.dropLast(steps)), playSound: false)
+                } else {
+                    var path = currentTreePath
+                    for _ in 0..<offset {
+                        guard let node = activeSGF?.node(atPath: path), !node.children.isEmpty else { break }
+                        path.append(0)
+                    }
+                    replayTreePath(path, playSound: offset == 1)
+                }
+            } else {
+                seekArchiveMove(currentMoveIndex + offset, playSound: offset == 1)
+            }
         case .start:
             guard canStepBackward else { return false }
             seekArchiveMove(0)
         case .end:
             guard canStepForward, let sgf = activeSGF else { return false }
-            seekArchiveMove(sgf.moves.count)
+            if !isOnMainlineBranch {
+                var path = currentTreePath
+                while let node = sgf.node(atPath: path), !node.children.isEmpty {
+                    path.append(0)
+                }
+                replayTreePath(path, playSound: false)
+            } else {
+                seekArchiveMove(sgf.moves.count)
+            }
         case .togglePlayback:
             guard activeSGF?.moves.isEmpty == false else { return false }
             toggleArchiveAutoPlay()
         }
         return true
+    }
+
+    func replayTreePath(_ path: [Int], playSound: Bool = false) {
+        guard let sgf = activeSGF else { return }
+        stopArchiveAutoPlay()
+        stopArchivePonder()
+        let movesAlongPath = sgf.moves(alongPath: path)
+        if path.allSatisfy({ $0 == 0 }) {
+            replayArchiveMove(movesAlongPath.count, playSound: playSound)
+            return
+        }
+        currentTreePath = path
+        currentMoveIndex = movesAlongPath.count
+        variationBaseMoveIndex = nil
+        variationBaseTreePath = nil
+        variationEngine = nil
+        variationMoves = []
+        let engine = GoBoardEngine.replay(
+            boardSize: sgf.boardSize,
+            setupBlack: sgf.setupBlack,
+            setupWhite: sgf.setupWhite,
+            moves: movesAlongPath,
+            upTo: movesAlongPath.count
+        )
+        let prevCaptures = replayCaptures.black + replayCaptures.white
+        replayBoard = engine.grid
+        replayCaptures = (engine.blackCaptures, engine.whiteCaptures)
+        if let last = movesAlongPath.last, let mx = last.x, let my = last.y {
+            replayLastMove = (mx, my)
+            if playSound {
+                if (engine.blackCaptures + engine.whiteCaptures) > prevCaptures {
+                    context.sound?.playCapture()
+                } else {
+                    context.sound?.playStonePlace()
+                }
+            }
+        } else {
+            replayLastMove = nil
+        }
+        archiveJudgment = nil
+        archiveExcludedAlternativeMoves = []
+        activeTsumegoFrame = nil
+        archiveLocalAnalysis = nil
+        aiStudyNote = "变化分支（第 \(movesAlongPath.count) 手）— 点击「回到主线」或按 Esc 返回主线"
+        if isAutoAnalyzeEnabled {
+            scheduleArchiveDualStepAnalysis()
+        }
+        context.notify(.archive)
+    }
+
+    func stepIntoChildBranch(_ childIndex: Int) {
+        guard let node = currentVariationNode, node.children.indices.contains(childIndex) else { return }
+        replayTreePath(currentTreePath + [childIndex], playSound: true)
+    }
+
+    func switchToMainlineBranch() {
+        guard let sgf = activeSGF else { return }
+        let targetIdx = min(currentMoveIndex, sgf.moves.count)
+        seekArchiveMove(targetIdx)
+    }
+
+    @discardableResult
+    func saveTrialMovesAsVariation(comment: String = "") -> Bool {
+        guard let sgf = activeSGF, isInArchiveVariation, !variationMoves.isEmpty else {
+            context.showToast("请先在棋盘上试下至少一手再保存分支", isError: true)
+            return false
+        }
+        let basePath = variationBaseTreePath ?? sgf.mainlinePath(upTo: variationBaseMoveIndex ?? currentMoveIndex)
+        let (updated, newLeafPath) = sgf.appendingVariation(atPath: basePath, moves: variationMoves, comment: comment)
+        activeSGF = updated
+        activeRawSGF = updated.serialize()
+        variationBaseMoveIndex = nil
+        variationBaseTreePath = nil
+        variationEngine = nil
+        variationMoves = []
+        replayTreePath(newLeafPath, playSound: false)
+        context.showToast("已保存为 SGF 变化分支（共 \(updated.variationBranchCount) 个分支）")
+        return true
+    }
+
+    @discardableResult
+    func deleteCurrentVariationBranch() -> Bool {
+        guard let sgf = activeSGF, !isOnMainlineBranch else {
+            context.showToast("当前位于主线，无法删除主线分支", isError: true)
+            return false
+        }
+        guard let divergeIdx = currentTreePath.lastIndex(where: { $0 != 0 }) else {
+            return false
+        }
+        let branchRootPath = Array(currentTreePath.prefix(divergeIdx + 1))
+        let parentPath = Array(currentTreePath.prefix(divergeIdx))
+        let updated = sgf.deletingBranch(atPath: branchRootPath)
+        activeSGF = updated
+        activeRawSGF = updated.serialize()
+        replayTreePath(parentPath, playSound: false)
+        context.showToast("已删除当前变化分支")
+        return true
+    }
+
+    func updateCurrentNodeComment(_ comment: String) {
+        guard let sgf = activeSGF else { return }
+        let trimmed = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        let updated = sgf.updatingNode(atPath: currentTreePath, comment: trimmed)
+        activeSGF = updated
+        activeRawSGF = updated.serialize()
+        context.showToast(trimmed.isEmpty ? "已清空当前节点批注" : "已保存当前手 SGF 批注")
+        context.notify(.archive)
+    }
+
+    func setMarkupTool(_ tool: SGFBoardMarkupTool) {
+        activeMarkupTool = tool
+        context.notify(.archive)
+    }
+
+    func handleBoardClick(x: Int, y: Int) {
+        if activeMarkupTool != .none {
+            applyBoardMarkupTool(x: x, y: y)
+        } else {
+            playArchiveVariationIntersection(x: x, y: y)
+        }
+    }
+
+    func applyBoardMarkupTool(x: Int, y: Int) {
+        guard let sgf = activeSGF else { return }
+        if isInArchiveVariation {
+            context.showToast("请先「存为分支」或「回到主线」后再添加棋盘标记", isError: true)
+            return
+        }
+        let pt = GoBoardPoint(x: x, y: y)
+        var markup = currentNodeMarkup
+        switch activeMarkupTool {
+        case .none:
+            return
+        case .triangle:
+            markup.toggleTriangle(at: pt)
+        case .square:
+            markup.toggleSquare(at: pt)
+        case .circle:
+            markup.toggleCircle(at: pt)
+        case .letter:
+            if markup.labels.contains(where: { $0.point == pt }) {
+                markup.setLabel(nil, at: pt)
+            } else {
+                let used = Set(markup.labels.map(\.text))
+                let alphabet = (0..<26).map { String(UnicodeScalar(65 + $0)!) }
+                let nextLetter = alphabet.first(where: { !used.contains($0) }) ?? "A"
+                markup.setLabel(nextLetter, at: pt)
+            }
+        case .erase:
+            markup.clear(at: pt)
+        }
+        let updated = sgf.updatingNode(atPath: currentTreePath, markup: markup)
+        activeSGF = updated
+        activeRawSGF = updated.serialize()
+        context.notify(.archive)
+    }
+
+    func clearCurrentNodeMarkup() {
+        guard let sgf = activeSGF else { return }
+        let updated = sgf.updatingNode(atPath: currentTreePath, markup: SGFNodeMarkup())
+        activeSGF = updated
+        activeRawSGF = updated.serialize()
+        context.showToast("已清除当前手所有棋盘标记")
+        context.notify(.archive)
+    }
+
+    // MARK: - Blunder / Mistake Quick Jump
+
+    /// Sorted mainline turn numbers flagged as blunders (or mistakes if no blunders exist) in current review analyses.
+    var blunderTurnIndices: [Int] {
+        var blunders: [Int] = []
+        var mistakes: [Int] = []
+        for (key, step) in archiveMoveAnalyses where key.hasPrefix("main-") && step.turnNumber > 0 {
+            let prevStep = archiveMoveAnalyses["main-\(step.turnNumber - 1)"]
+            guard let delta = step.localDelta(from: prevStep) ?? step.remoteDelta(from: prevStep) else { continue }
+            switch delta.grade {
+            case .blunder: blunders.append(step.turnNumber)
+            case .mistake: mistakes.append(step.turnNumber)
+            default: break
+            }
+        }
+        let combined = Set(blunders + mistakes)
+        return combined.sorted()
+    }
+
+    @discardableResult
+    func jumpToNextBlunder() -> Int? {
+        let turns = blunderTurnIndices
+        guard !turns.isEmpty else {
+            context.showToast("暂无已检出的恶手/失着，请先运行「本地全盘扫描」", isError: true)
+            return nil
+        }
+        let target = turns.first(where: { $0 > currentMoveIndex }) ?? turns.first!
+        seekArchiveMove(target)
+        context.showToast("已跳转至失着第 \(target) 手")
+        return target
+    }
+
+    @discardableResult
+    func jumpToPreviousBlunder() -> Int? {
+        let turns = blunderTurnIndices
+        guard !turns.isEmpty else {
+            context.showToast("暂无已检出的恶手/失着，请先运行「本地全盘扫描」", isError: true)
+            return nil
+        }
+        let target = turns.last(where: { $0 < currentMoveIndex }) ?? turns.last!
+        seekArchiveMove(target)
+        context.showToast("已跳转至失着第 \(target) 手")
+        return target
     }
 
     func seekArchiveMove(_ index: Int, playSound: Bool = false) {
@@ -491,7 +798,9 @@ final class ArchiveStore {
             aiStudyNote = "已回到原谱主线第 \(clamped) 手"
         }
         currentMoveIndex = clamped
+        currentTreePath = sgf.mainlinePath(upTo: clamped)
         variationBaseMoveIndex = nil
+        variationBaseTreePath = nil
         variationEngine = nil
         variationMoves = []
         let engine = GoBoardEngine.replay(
@@ -534,18 +843,32 @@ final class ArchiveStore {
     // MARK: - Archive Try-Variation (试下变化) & Auto-Play
 
     var archiveNextColor: GoStoneColor? {
-        variationMoves.last?.color.opposite ?? activeSGF?.nextColor(after: currentMoveIndex)
+        if let lastVar = variationMoves.last {
+            return lastVar.color.opposite
+        }
+        if !isOnMainlineBranch, let sgf = activeSGF {
+            let pathMoves = sgf.moves(alongPath: currentTreePath)
+            if let last = pathMoves.last {
+                return last.color.opposite
+            }
+            return sgf.nextColor(after: 0)
+        }
+        return activeSGF?.nextColor(after: currentMoveIndex)
     }
 
     func playArchiveVariationIntersection(x: Int, y: Int) {
         guard let sgf = activeSGF, let nextColor = archiveNextColor else { return }
-        let baseIdx = variationBaseMoveIndex ?? currentMoveIndex
+        let basePath = variationBaseTreePath ?? currentTreePath
+        let baseMoves = isOnMainlineBranch && variationBaseTreePath == nil
+            ? Array(sgf.moves.prefix(max(0, min(sgf.moves.count, variationBaseMoveIndex ?? currentMoveIndex))))
+            : sgf.moves(alongPath: basePath)
+        let baseIdx = variationBaseMoveIndex ?? baseMoves.count
         var eng = variationEngine ?? GoBoardEngine.replay(
             boardSize: sgf.boardSize,
             setupBlack: sgf.setupBlack,
             setupWhite: sgf.setupWhite,
-            moves: sgf.moves,
-            upTo: baseIdx
+            moves: baseMoves,
+            upTo: baseMoves.count
         )
         let move = GoMove(index: variationMoves.count + 1, color: nextColor, x: x, y: y)
         let captured: Int
@@ -558,6 +881,7 @@ final class ArchiveStore {
         stopArchiveAutoPlay()
         stopArchivePonder()
         variationBaseMoveIndex = baseIdx
+        variationBaseTreePath = basePath
         variationEngine = eng
         variationMoves.append(move)
         replayBoard = eng.grid
@@ -570,7 +894,7 @@ final class ArchiveStore {
         } else {
             context.sound?.playStonePlace()
         }
-        aiStudyNote = "试下分支（自第 \(baseIdx) 手起 · 变化第 \(variationMoves.count) 手）— 点击「回到主线」恢复原谱"
+        aiStudyNote = "试下分支（自第 \(baseIdx) 手起 · 变化第 \(variationMoves.count) 手）— 点击「存为分支」或「回到主线」"
         if isAutoAnalyzeEnabled {
             scheduleArchiveDualStepAnalysis()
         }
@@ -690,9 +1014,13 @@ final class ArchiveStore {
 
     private func archiveActiveMovesForAnalysis() -> [GoMove] {
         guard let sgf = activeSGF else { return [] }
-        if isInArchiveVariation, let baseIdx = variationBaseMoveIndex {
-            let prefix = Array(sgf.moves.prefix(max(0, min(sgf.moves.count, baseIdx))))
+        if isInArchiveVariation {
+            let basePath = variationBaseTreePath ?? sgf.mainlinePath(upTo: variationBaseMoveIndex ?? currentMoveIndex)
+            let prefix = sgf.moves(alongPath: basePath)
             return prefix + variationMoves
+        }
+        if !isOnMainlineBranch {
+            return sgf.moves(alongPath: currentTreePath)
         }
         return Array(sgf.moves.prefix(max(0, min(sgf.moves.count, currentMoveIndex))))
     }
@@ -1478,7 +1806,8 @@ final class ArchiveStore {
                 aiStudyNote = "拍照识谱完成（\(fileURL.lastPathComponent)）"
                 context.showToast("拍照识谱成功")
             } else {
-                context.showToast(resp.resultstr ?? "识谱返回结果为空 (code=\(resp.retcode ?? -1))", isError: true)
+                let code = Int32(resp.retcode ?? -1)
+                context.showToast(resp.resultstr ?? "识谱失败：\(FoxRoomErrorFormatter.describe(code, domain: .posJudge))", isError: true)
             }
         } catch {
             context.showToast("拍照识谱失败：\(error.localizedDescription)", isError: true)
@@ -1499,7 +1828,7 @@ final class ArchiveStore {
                 title: selectedChessBook?.title.isEmpty == false ? (selectedChessBook?.title ?? "自战棋谱") : "本地保存棋谱",
                 sgfMoves: activeRawSGF
             )
-            context.showToast(resp.result == 0 ? "已保存至云端棋谱" : "上传失败 (code=\(resp.result))", isError: resp.result != 0)
+            context.showToast(resp.result == 0 ? "已保存至云端棋谱" : "上传失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .chessbook))", isError: resp.result != 0)
         } catch {
             context.showToast("上传云棋谱失败：\(error.localizedDescription)", isError: true)
         }

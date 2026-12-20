@@ -217,8 +217,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
 
+        // 7. Help Menu (`⌘/` Keyboard Shortcuts Cheat Sheet)
+        let helpMenuItem = NSMenuItem()
+        let helpMenu = NSMenu(title: "帮助")
+        helpMenu.addItem(withTitle: "快捷键速查…", action: #selector(openShortcutHelp), keyEquivalent: "/")
+        helpMenuItem.submenu = helpMenu
+        mainMenu.addItem(helpMenuItem)
+
         NSApp.mainMenu = mainMenu
         NSApp.windowsMenu = windowMenu
+        NSApp.helpMenu = helpMenu
+    }
+
+    @objc private func openShortcutHelp() {
+        mainWindowController?.presentShortcutHelpSheet()
     }
 
     @objc private func checkForUpdates() {

@@ -88,6 +88,8 @@ final class GoBoardCanvasView: NSView {
         }
     }
     var lastMoveCoord: (x: Int, y: Int)? { didSet { needsDisplay = true } }
+    /// SGF board annotations (`TR`/`SQ`/`CR`/`LB`) rendered on top of the current node.
+    var nodeMarkup: SGFNodeMarkup = SGFNodeMarkup() { didSet { needsDisplay = true } }
     var nextStoneColor: GoStoneColor? {
         didSet {
             if nextStoneColor != oldValue { pressedIntersection = nil }
@@ -252,6 +254,7 @@ final class GoBoardCanvasView: NSView {
         variationMoveNumbers: [[Int?]]? = nil,
         pendingConfirmCoord: (x: Int, y: Int)? = nil,
         submittingMovePreview: BoardStonePreview? = nil,
+        nodeMarkup: SGFNodeMarkup = SGFNodeMarkup(),
         appearanceTheme: BoardAppearanceTheme? = nil,
         coordinateStyle: BoardCoordinateStyle? = nil,
         regionCrop: BoardRegionCrop? = nil
@@ -275,6 +278,7 @@ final class GoBoardCanvasView: NSView {
         self.variationMoveNumbers = variationMoveNumbers
         self.pendingConfirmCoord = pendingConfirmCoord
         self.submittingMovePreview = submittingMovePreview
+        self.nodeMarkup = nodeMarkup
         if let appearanceTheme { self.appearanceTheme = appearanceTheme }
         if let coordinateStyle { self.coordinateStyle = coordinateStyle }
         self.regionCrop = regionCrop
@@ -975,6 +979,92 @@ final class GoBoardCanvasView: NSView {
             ctx.setStrokeColor(StudioTheme.vermilion.cgColor)
             ctx.setLineWidth(2.2)
             ctx.strokeEllipse(in: stoneRect)
+        }
+
+        // 7c. Optional SGF node markup (`TR`, `SQ`, `CR`, `LB`)
+        if !nodeMarkup.isEmpty {
+            func markupStrokeColor(x: Int, y: Int) -> NSColor {
+                if y >= 0, y < board.count, x >= 0, x < board[y].count, let stone = board[y][x] {
+                    return stone == .black
+                        ? NSColor.white.withAlphaComponent(0.94)
+                        : NSColor(white: 0.10, alpha: 0.92)
+                }
+                return appearanceTheme == .darkSlate
+                    ? NSColor(white: 0.92, alpha: 0.92)
+                    : StudioTheme.indigo
+            }
+
+            func clearEmptyBackground(at c: CGPoint, radius: CGFloat, x: Int, y: Int) {
+                let hasStone = (y >= 0 && y < board.count && x >= 0 && x < board[y].count && board[y][x] != nil)
+                if !hasStone {
+                    let bgRect = CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2)
+                    ctx.setFillColor(boardBaseFillColor().withAlphaComponent(0.92).cgColor)
+                    ctx.fillEllipse(in: bgRect)
+                }
+            }
+
+            let markR = stoneRadius * 0.56
+            let lineW = max(1.6, geo.step * 0.068)
+
+            // Triangles (TR)
+            for pt in nodeMarkup.triangles where geo.contains(x: pt.x, y: pt.y) {
+                let c = geo.point(x: pt.x, y: pt.y)
+                clearEmptyBackground(at: c, radius: markR * 1.15, x: pt.x, y: pt.y)
+                ctx.saveGState()
+                ctx.setStrokeColor(markupStrokeColor(x: pt.x, y: pt.y).cgColor)
+                ctx.setLineWidth(lineW)
+                ctx.setLineJoin(.round)
+                let top = CGPoint(x: c.x, y: c.y - markR)
+                let bl = CGPoint(x: c.x - markR * 0.88, y: c.y + markR * 0.72)
+                let br = CGPoint(x: c.x + markR * 0.88, y: c.y + markR * 0.72)
+                ctx.move(to: top)
+                ctx.addLine(to: br)
+                ctx.addLine(to: bl)
+                ctx.closePath()
+                ctx.strokePath()
+                ctx.restoreGState()
+            }
+
+            // Squares (SQ)
+            for pt in nodeMarkup.squares where geo.contains(x: pt.x, y: pt.y) {
+                let c = geo.point(x: pt.x, y: pt.y)
+                clearEmptyBackground(at: c, radius: markR * 1.1, x: pt.x, y: pt.y)
+                let side = markR * 1.52
+                let sq = CGRect(x: c.x - side / 2, y: c.y - side / 2, width: side, height: side)
+                ctx.saveGState()
+                ctx.setStrokeColor(markupStrokeColor(x: pt.x, y: pt.y).cgColor)
+                ctx.setLineWidth(lineW)
+                ctx.stroke(sq)
+                ctx.restoreGState()
+            }
+
+            // Circles (CR)
+            for pt in nodeMarkup.circles where geo.contains(x: pt.x, y: pt.y) {
+                let c = geo.point(x: pt.x, y: pt.y)
+                clearEmptyBackground(at: c, radius: markR * 1.1, x: pt.x, y: pt.y)
+                let cr = CGRect(x: c.x - markR, y: c.y - markR, width: markR * 2, height: markR * 2)
+                ctx.saveGState()
+                ctx.setStrokeColor(markupStrokeColor(x: pt.x, y: pt.y).cgColor)
+                ctx.setLineWidth(lineW)
+                ctx.strokeEllipse(in: cr)
+                ctx.restoreGState()
+            }
+
+            // Text Labels (LB)
+            for lb in nodeMarkup.labels where geo.contains(x: lb.point.x, y: lb.point.y) {
+                let c = geo.point(x: lb.point.x, y: lb.point.y)
+                clearEmptyBackground(at: c, radius: stoneRadius * 0.78, x: lb.point.x, y: lb.point.y)
+                let text = String(lb.text.prefix(3)) as NSString
+                let fontSize = text.length > 1 ? max(8, stoneRadius * 0.78) : max(9, stoneRadius * 1.05)
+                let attrs = CanvasText.attributes(
+                    size: fontSize,
+                    weight: .bold,
+                    kind: .monospacedDigits,
+                    color: markupStrokeColor(x: lb.point.x, y: lb.point.y)
+                )
+                let sz = text.size(withAttributes: attrs)
+                text.draw(at: CGPoint(x: c.x - sz.width / 2, y: c.y - sz.height / 2), withAttributes: attrs)
+            }
         }
 
         // 8. Optional AI candidate markers (KataGo / JueYi)

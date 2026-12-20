@@ -18,9 +18,26 @@ final class ArchiveViewController: NSViewController {
     private let openSGFBtn = UIFactory.button(title: "打开 SGF…", symbol: "folder", controlSize: .small)
     private let exportSGFBtn = UIFactory.button(title: "导出 SGF…", symbol: "square.and.arrow.down", controlSize: .small)
     private let variationPill = PillBadge(text: "试下分支", color: StudioTheme.amber)
+    private let variationSaveBtn = UIFactory.button(title: "存为分支", symbol: "arrow.triangle.branch", prominent: true, controlSize: .small, tint: StudioTheme.jade)
     private let variationUndoBtn = UIFactory.button(title: "悔一手", symbol: "arrow.uturn.backward", controlSize: .small)
     private let variationResetBtn = UIFactory.button(title: "回到主线", symbol: "arrow.uturn.left.circle.fill", prominent: true, controlSize: .small, tint: StudioTheme.amber)
+    private let deleteBranchBtn = UIFactory.button(title: "删分支", symbol: "trash", destructive: true, controlSize: .small)
     private let boardView = GoBoardCanvasView()
+
+    // Variation Tree, SGF Node Comment (`C[]`) & Board Markup (`TR`/`SQ`/`CR`/`LB`) Editor Bar
+    private let branchPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let branchCountPill = PillBadge(text: "主线", color: StudioTheme.secondaryText)
+    private let markupSegment = NSSegmentedControl(
+        labels: SGFBoardMarkupTool.allCases.map(\.displayName),
+        trackingMode: .selectOne,
+        target: nil,
+        action: nil
+    )
+    private let clearMarkupBtn = UIFactory.button(title: "清标", controlSize: .mini)
+    private let commentField = UIFactory.textField(placeholder: "当前手 SGF 批注 C[]（回车保存）…", controlSize: .small)
+    private let saveCommentBtn = UIFactory.button(title: "保存批注", controlSize: .mini, tint: StudioTheme.indigo)
+    private let prevBlunderBtn = UIFactory.button(title: "上一恶手", symbol: "chevron.left.2", controlSize: .small, tint: StudioTheme.vermilion)
+    private let nextBlunderBtn = UIFactory.button(title: "下一恶手", symbol: "chevron.right.2", controlSize: .small, tint: StudioTheme.vermilion)
 
     // Transport scrubber & Auto-Play
     private var backwardButtons: [NSButton] = []
@@ -96,7 +113,20 @@ final class ArchiveViewController: NSViewController {
 
     private func installKeyboardNavigation() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, let command = BoardNavigation.command(for: event, in: self.view) else { return event }
+            guard let self else { return event }
+            if let window = self.view.window, window === event.window, window.isKeyWindow,
+               window.attachedSheet == nil, !self.view.isHiddenOrHasHiddenAncestor,
+               !(window.firstResponder is NSText), !(window.firstResponder is NSControl),
+               event.modifierFlags.isDisjoint(with: [.command, .option, .control]) {
+                if event.charactersIgnoringModifiers == "[" {
+                    self.store.archive.jumpToPreviousBlunder()
+                    return nil
+                } else if event.charactersIgnoringModifiers == "]" {
+                    self.store.archive.jumpToNextBlunder()
+                    return nil
+                }
+            }
+            guard let command = BoardNavigation.command(for: event, in: self.view) else { return event }
             return self.store.archive.navigateArchive(command) ? nil : event
         }
     }
@@ -192,13 +222,21 @@ final class ArchiveViewController: NSViewController {
         copyReviewReportBtn.target = self
         copyReviewReportBtn.action = #selector(copyReviewReport)
 
+        variationSaveBtn.target = self
+        variationSaveBtn.action = #selector(saveVariationBranch)
+        variationSaveBtn.toolTip = "将当前试下变化永久写入 SGF 变化树"
         variationUndoBtn.target = self
         variationUndoBtn.action = #selector(undoVariation)
         variationResetBtn.target = self
         variationResetBtn.action = #selector(resetVariation)
+        deleteBranchBtn.target = self
+        deleteBranchBtn.action = #selector(deleteCurrentBranch)
+        deleteBranchBtn.toolTip = "删除当前所在的非主线变化分支"
         variationPill.isHidden = true
+        variationSaveBtn.isHidden = true
         variationUndoBtn.isHidden = true
         variationResetBtn.isHidden = true
+        deleteBranchBtn.isHidden = true
 
         showMoveNumsCheck.controlSize = .small
         showMoveNumsCheck.target = self
@@ -209,8 +247,10 @@ final class ArchiveViewController: NSViewController {
             titleStack,
             UIFactory.spacer(),
             variationPill,
+            variationSaveBtn,
             variationUndoBtn,
             variationResetBtn,
+            deleteBranchBtn,
             showMoveNumsCheck,
             openSGFBtn,
             exportSGFBtn,
@@ -218,9 +258,9 @@ final class ArchiveViewController: NSViewController {
             ocrBtn,
         ])
 
-        // Interactive Try-Variation, Regional Marquee Selection & SGF Drag-Drop on Board
+        // Interactive Try-Variation / Board Markup Editor, Regional Marquee Selection & SGF Drag-Drop on Board
         boardView.onSelectIntersection = { [weak self] x, y in
-            self?.store.archive.playArchiveVariationIntersection(x: x, y: y)
+            self?.store.archive.handleBoardClick(x: x, y: y)
         }
         boardView.onSelectAnalysisRegion = { [weak self] crop in
             self?.store.archive.setArchiveAnalysisRegion(
@@ -268,8 +308,48 @@ final class ArchiveViewController: NSViewController {
         moveSlider.target = self
         moveSlider.action = #selector(sliderMoved)
 
+        prevBlunderBtn.target = self
+        prevBlunderBtn.action = #selector(jumpPreviousBlunder)
+        prevBlunderBtn.toolTip = "跳转至上一个恶手/失着（快捷键 [）"
+        nextBlunderBtn.target = self
+        nextBlunderBtn.action = #selector(jumpNextBlunder)
+        nextBlunderBtn.toolTip = "跳转至下一个恶手/失着（快捷键 ]）"
+
         let transportRow = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
-            btnFirst, btnBack10, btnPrev, moveSlider, btnNext, btnFwd10, btnLast, moveCounterLabel, autoPlayBtn, autoSpeedPopup
+            btnFirst, btnBack10, btnPrev, moveSlider, btnNext, btnFwd10, btnLast, moveCounterLabel,
+            prevBlunderBtn, nextBlunderBtn, autoPlayBtn, autoSpeedPopup
+        ])
+
+        // SGF Variation Tree, Node Comment (`C[]`) & Board Markup (`TR`/`SQ`/`CR`/`LB`) Row
+        branchPopup.controlSize = .small
+        branchPopup.font = .systemFont(ofSize: 11)
+        branchPopup.target = self
+        branchPopup.action = #selector(branchPopupSelected)
+        branchPopup.toolTip = "在当前节点进入主线或已保存的变化分支"
+
+        markupSegment.controlSize = .small
+        markupSegment.selectedSegment = 0
+        markupSegment.target = self
+        markupSegment.action = #selector(markupToolChanged)
+        markupSegment.toolTip = "切换棋盘点击工具：落子试下，或在当前手添加 SGF 标记 △ / □ / ○ / A-Z / 擦除"
+
+        clearMarkupBtn.target = self
+        clearMarkupBtn.action = #selector(clearNodeMarkup)
+        clearMarkupBtn.toolTip = "清除当前手所有棋盘标记"
+
+        commentField.target = self
+        commentField.action = #selector(saveNodeComment)
+        saveCommentBtn.target = self
+        saveCommentBtn.action = #selector(saveNodeComment)
+
+        let sgfEditorRow = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
+            branchCountPill,
+            branchPopup,
+            UIFactory.label("标记:", size: 11, color: StudioTheme.secondaryText),
+            markupSegment,
+            clearMarkupBtn,
+            commentField,
+            saveCommentBtn,
         ])
 
         // Bottom AI Card
@@ -328,13 +408,14 @@ final class ArchiveViewController: NSViewController {
         boardView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         boardView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let stack = UIFactory.vStack(spacing: 10, alignment: .leading, views: [
+        let stack = UIFactory.vStack(spacing: 8, alignment: .leading, views: [
             headerRow,
             boardView,
             transportRow,
+            sgfEditorRow,
             aiCard,
         ])
-        for v in [headerRow, boardView, transportRow, aiCard] {
+        for v in [headerRow, boardView, transportRow, sgfEditorRow, aiCard] {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         container.addAutoLayoutSubview(stack)
@@ -369,16 +450,59 @@ final class ArchiveViewController: NSViewController {
         moveSlider.doubleValue = Double(store.archive.currentMoveIndex)
         moveSlider.isEnabled = total > 0
         moveSlider.setAccessibilityValueDescription("第 \(store.archive.currentMoveIndex) 手，共 \(total) 手")
+        let isSideBranch = !store.archive.isOnMainlineBranch
         if store.archive.isInArchiveVariation {
-            moveCounterLabel.stringValue = "主线 \(store.archive.variationBaseMoveIndex ?? store.archive.currentMoveIndex) + 试下 \(store.archive.variationMoves.count)"
+            moveCounterLabel.stringValue = "第 \(store.archive.variationBaseMoveIndex ?? store.archive.currentMoveIndex) 手 + 试下 \(store.archive.variationMoves.count)"
+        } else if isSideBranch {
+            moveCounterLabel.stringValue = "分支 第 \(store.archive.currentMoveIndex) 手"
         } else {
             moveCounterLabel.stringValue = "\(store.archive.currentMoveIndex) / \(total)"
         }
         captureLabel.stringValue = "提子 黑 \(store.archive.replayCaptures.black) · 白 \(store.archive.replayCaptures.white)"
 
-        variationPill.isHidden = !store.archive.isInArchiveVariation
+        variationPill.isHidden = !(store.archive.isInArchiveVariation || isSideBranch)
+        variationPill.configure(
+            text: store.archive.isInArchiveVariation ? "试下分支" : "变化树分支",
+            color: store.archive.isInArchiveVariation ? StudioTheme.amber : StudioTheme.indigo
+        )
+        variationSaveBtn.isHidden = !store.archive.isInArchiveVariation
         variationUndoBtn.isHidden = !store.archive.isInArchiveVariation
-        variationResetBtn.isHidden = !store.archive.isInArchiveVariation
+        variationResetBtn.isHidden = !(store.archive.isInArchiveVariation || isSideBranch)
+        deleteBranchBtn.isHidden = !isSideBranch || store.archive.isInArchiveVariation
+
+        // Variation Tree Branch Selector, Markup Tool & Node Comment (`C[]`)
+        let hasSGF = store.archive.activeSGF != nil
+        let extraBranches = store.archive.variationBranchCount
+        branchCountPill.configure(
+            text: isSideBranch ? "变化分支(共\(extraBranches))" : (extraBranches > 0 ? "主线·\(extraBranches)分支" : "主线"),
+            color: isSideBranch ? StudioTheme.indigo : (extraBranches > 0 ? StudioTheme.jade : StudioTheme.secondaryText)
+        )
+        let children = store.archive.availableChildBranches
+        branchPopup.removeAllItems()
+        if children.isEmpty {
+            branchPopup.addItem(withTitle: hasSGF ? "无后续分支" : "分支")
+            branchPopup.isEnabled = false
+        } else {
+            branchPopup.addItem(withTitle: children.count > 1 ? "选择分支(\(children.count))…" : "下一步: \(children[0].title)")
+            for c in children {
+                branchPopup.addItem(withTitle: c.title)
+            }
+            branchPopup.selectItem(at: 0)
+            branchPopup.isEnabled = true
+        }
+        markupSegment.selectedSegment = store.archive.activeMarkupTool.rawValue
+        markupSegment.isEnabled = hasSGF
+        clearMarkupBtn.isEnabled = hasSGF && !store.archive.currentNodeMarkup.isEmpty
+        commentField.isEnabled = hasSGF
+        saveCommentBtn.isEnabled = hasSGF
+        if view.window?.firstResponder !== commentField.currentEditor() {
+            commentField.stringValue = store.archive.currentNodeComment
+        }
+        let blunderCount = store.archive.blunderTurnIndices.count
+        prevBlunderBtn.isEnabled = blunderCount > 0
+        nextBlunderBtn.isEnabled = blunderCount > 0
+        prevBlunderBtn.title = blunderCount > 0 ? "上一恶手" : "上一恶手"
+        nextBlunderBtn.title = blunderCount > 0 ? "下一恶手(\(blunderCount))" : "下一恶手"
 
         let playing = store.archive.isAutoPlayingArchive
         let restart = total > 0 && !store.archive.canStepForward
@@ -500,6 +624,7 @@ final class ArchiveViewController: NSViewController {
             hoverPVMode: store.settings.resolvedHoverPVMode(isActivelyPlacing: store.archive.isInArchiveVariation),
             moveNumbers: archiveMoveNums,
             variationMoveNumbers: variationNums,
+            nodeMarkup: store.archive.currentNodeMarkup,
             appearanceTheme: store.settings.boardTheme,
             coordinateStyle: store.settings.coordinateStyle
         )
@@ -777,8 +902,42 @@ final class ArchiveViewController: NSViewController {
         store.archive.setArchiveAutoPlaySpeed(playbackSpeeds[idx])
     }
 
+    @objc private func saveVariationBranch() {
+        _ = store.archive.saveTrialMovesAsVariation(comment: commentField.stringValue)
+    }
     @objc private func undoVariation() { store.archive.undoArchiveVariationMove() }
-    @objc private func resetVariation() { store.archive.resetArchiveVariation() }
+    @objc private func resetVariation() {
+        if store.archive.isInArchiveVariation {
+            store.archive.resetArchiveVariation()
+        } else {
+            store.archive.switchToMainlineBranch()
+        }
+    }
+    @objc private func deleteCurrentBranch() {
+        _ = store.archive.deleteCurrentVariationBranch()
+    }
+    @objc private func branchPopupSelected() {
+        let idx = branchPopup.indexOfSelectedItem
+        guard idx >= 1 else { return }
+        store.archive.stepIntoChildBranch(idx - 1)
+    }
+    @objc private func markupToolChanged() {
+        let tool = SGFBoardMarkupTool(rawValue: markupSegment.selectedSegment) ?? .none
+        store.archive.setMarkupTool(tool)
+    }
+    @objc private func clearNodeMarkup() {
+        store.archive.clearCurrentNodeMarkup()
+    }
+    @objc private func saveNodeComment() {
+        store.archive.updateCurrentNodeComment(commentField.stringValue)
+        view.window?.makeFirstResponder(nil)
+    }
+    @objc private func jumpPreviousBlunder() {
+        store.archive.jumpToPreviousBlunder()
+    }
+    @objc private func jumpNextBlunder() {
+        store.archive.jumpToNextBlunder()
+    }
 
     @objc private func toggleMoveNumbers() { store.settings.toggleShowMoveNumbers() }
     @objc private func toggleArchiveAutoAnalyze() { store.settings.toggleAutoAnalyzeScene(.archive) }
@@ -866,7 +1025,7 @@ final class ArchiveViewController: NSViewController {
         menu.addItem(enqueueCurrent)
 
         let enqueueFiles = NSMenuItem(
-            title: "批量导入多个本地 SGF 文件至队列…",
+            title: "批量导入本地 SGF 文件 / 文件夹至队列…",
             action: #selector(enqueueMultipleSGFFiles),
             keyEquivalent: ""
         )
@@ -921,14 +1080,15 @@ final class ArchiveViewController: NSViewController {
 
     @objc private func enqueueMultipleSGFFiles() {
         let panel = NSOpenPanel()
-        panel.title = "选择要加入后台复盘队列的 SGF 文件"
+        panel.title = "选择要加入后台复盘队列的 SGF 文件或文件夹"
         panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
         if let sgfType = UTType(filenameExtension: "sgf") {
-            panel.allowedContentTypes = [sgfType, .plainText]
+            panel.allowedContentTypes = [sgfType, .plainText, .folder]
         }
         if panel.runModal() == .OK {
-            store.reviewQueue.enqueueFiles(panel.urls)
+            _ = store.reviewQueue.enqueueFiles(panel.urls)
         }
     }
 
