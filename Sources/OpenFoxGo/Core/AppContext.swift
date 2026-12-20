@@ -44,6 +44,7 @@ final class AppContext {
     var qrCodeURL: String?
 
     var myUID: Int64 { fgwStatus?.uid ?? currentLogin?.uid ?? 0 }
+    var myGrade: Int32 { Int32(myUserPanel?.grade ?? 0) }
     var refreshedTokenOverride: String?
     var myToken: String { refreshedTokenOverride ?? currentLogin?.resolvedSessionToken ?? savedToken(for: myUID) ?? "" }
     var myNickname: String {
@@ -94,26 +95,42 @@ final class AppContext {
     let kataGoEngineHub: KataGoEngineHub
     let localKataGoGTP: LocalKataGoGTPEngine
     var autoReconnectEnabled: Bool = true
+    var autoSaveFinishedGames: Bool = true
+    var autoQueueFinishedGameReview: Bool = false
+    var autoRejoinOnReconnect: Bool = true
+    var desktopNotificationsEnabled: Bool = true
+    var onAutoQueueFinishedGame: ((SGFGame, String) -> Void)?
+    var onRefreshDockBadge: (() -> Void)?
     var myUserPanel: UserInfoPanelResponse?
     var myVipInfo: VipInfoResponse?
     var recentPushLog: [String] = []
 
     let sound: GoSoundEngine?
+    let notifications: any DesktopNotificationDelivering
 
     init(
         sdk: YehuGoSDK,
         preferences loaded: SavedDemoCredentials,
         sound: GoSoundEngine?,
+        notifications: any DesktopNotificationDelivering = DesktopNotificationService.shared,
         accountTokens: any SavedAccountTokenStore = KeychainAccountTokens(),
         savePreferences: @escaping (SavedDemoCredentials) -> Void = DemoCredentialStore.save
     ) {
         self.sdk = sdk
         self.sound = sound
+        self.notifications = notifications
         self.accountTokens = accountTokens
         self.savePreferences = savePreferences
         self.savedCredentials = loaded
         self.requireMoveConfirm = loaded.requireMoveConfirm
         self.autoReconnectEnabled = loaded.autoReconnectEnabled
+        self.autoSaveFinishedGames = loaded.autoSaveFinishedGames
+        self.autoQueueFinishedGameReview = loaded.autoQueueFinishedGameReview
+        self.autoRejoinOnReconnect = loaded.autoRejoinOnReconnect
+        self.desktopNotificationsEnabled = loaded.desktopNotificationsEnabled
+        if let svc = notifications as? DesktopNotificationService {
+            svc.isEnabled = loaded.desktopNotificationsEnabled
+        }
         self.localAnalysisEnabled = loaded.localAnalysisEnabled
         self.remoteAnalysisEnabled = loaded.remoteAnalysisEnabled
         self.autoAnalyzeScenes = loaded.autoAnalyzeScenes

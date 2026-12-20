@@ -12,6 +12,77 @@ struct PositionSummary: Equatable {
     }
 }
 
+/// Target player descriptor used when launching an invitation sheet from Lobby, Profile Popover, or Challenge Sheet.
+struct InviteTargetPlayer: Equatable, Sendable {
+    var uid: Int64
+    var displayName: String
+    var rankDisplay: String
+    var grade: Int32
+    var status: LobbyPlayerStatus?
+
+    init(
+        uid: Int64,
+        displayName: String,
+        rankDisplay: String = "",
+        grade: Int32 = 0,
+        status: LobbyPlayerStatus? = nil
+    ) {
+        self.uid = uid
+        self.displayName = displayName.isEmpty ? "棋友 \(uid)" : displayName
+        self.rankDisplay = rankDisplay
+        self.grade = grade
+        self.status = status
+    }
+
+    init(lobbyUser: LobbyPlayerEntry) {
+        self.uid = lobbyUser.uid
+        self.displayName = lobbyUser.displayName
+        self.rankDisplay = lobbyUser.rankDisplay
+        self.grade = lobbyUser.grade
+        self.status = lobbyUser.status
+    }
+}
+
+/// Active outgoing invitation awaiting the invitee's response or room entry.
+struct OutgoingGameInvite: Equatable, Sendable {
+    var sessionID: Int64
+    var targetUID: Int64
+    var targetName: String
+    var targetRank: String
+    var targetGrade: Int32
+    var rule: ProtoGameRule
+    var roomCode: String
+    var sentAt: Date
+    var expireSeconds: Int32
+    var remainingSeconds: Int32
+}
+
+/// Pre-send eligibility status for inviting a specific lobby/profile player.
+enum InviteEligibility: Equatable, Sendable {
+    case eligible
+    case disabled(reason: String)
+
+    var isEligible: Bool {
+        if case .eligible = self { return true }
+        return false
+    }
+
+    var disabledReason: String? {
+        if case .disabled(let reason) = self { return reason }
+        return nil
+    }
+}
+
+/// Formatted summary of an incoming `GameRuleConfirmNotify` (`100143`) for prompt banners.
+struct RuleConfirmDisplayInfo: Equatable, Sendable {
+    var opponentUID: Int64
+    var opponentName: String
+    var opponentRank: String
+    var title: String
+    var detail: String
+    var canChangeRule: Bool
+}
+
 private extension LiveGameSnapshot {
     var acceptsLiveActions: Bool {
         phase == .playing && !isSpectatingSession && roomKey?.isValid == true &&
@@ -96,6 +167,13 @@ final class PlayStore {
     var isComputingSandboxFinalScore: Bool = false
     var pendingConfirmCoord: (x: Int, y: Int)?
     var pendingActiveGameLock: GameRoomKey?
+    /// Last automatically saved finished online game SGF file URL (for one-click review/Finder reveal).
+    var lastAutoSavedGameURL: URL?
+    private var lastAutoSavedRoomID: Int32?
+    /// Most recent successfully queried 6-digit invite room code details for one-click join.
+    var lastLookedUpRoomCode: String = ""
+    var lastLookedUpRoomSessionID: Int64 = 0
+    var lastLookedUpRoomRule: ProtoGameRule?
     var liveSnapshot: LiveGameSnapshot?
     var liveStatusText: String = "本地摆棋中 · 登录野狐即可实时对弈或观战"
     var isAutoMatching: Bool = false
@@ -113,8 +191,11 @@ final class PlayStore {
         guard let last = lastFieldOnlineCountsLoadedAt else { return true }
         return Date().timeIntervalSince(last) >= 90
     }
-    var activeInviteSessionID: Int64?
+    var outgoingInvite: OutgoingGameInvite?
+    var activeInviteSessionID: Int64? { outgoingInvite?.sessionID }
+    var savedInviteRulePreset: SavedInviteRulePreset
     var inviteLookupSummary: String = ""
+    private var outgoingInviteCountdownTask: Task<Void, Never>?
 
     // MARK: - Challenge Manager (`CHALLENGE_MGR = 30070`)
     var challengeRoomInfo: ChallengeRoomInfoResponse?
@@ -163,6 +244,7 @@ final class PlayStore {
         self.context = context
         let loaded = context.savedCredentials
         self.playOverlayLayers = loaded.playOverlayLayers
+        self.savedInviteRulePreset = loaded.savedInviteRulePreset ?? SavedInviteRulePreset()
         let initialBoardSize = [9, 13, 19].contains(loaded.defaultSandboxBoardSize) ? loaded.defaultSandboxBoardSize : 19
         let initialKataGo = context.localKataGoConfig
         var eng = GoBoardEngine(boardSize: initialBoardSize)
@@ -182,11 +264,13 @@ final class PlayStore {
         playLocalAnalysisTask?.cancel()
         playRemoteAnalysisTask?.cancel()
         playPonderTask?.cancel()
+        outgoingInviteCountdownTask?.cancel()
     }
 
     func endOnlineSession() {
         saveActivePlayAnalysisToCache()
         clearPendingLiveMoveSubmission()
+        clearOutgoingInvite()
         isAutoMatching = false
         pendingMatchConfirm = nil
         pendingRuleConfirm = nil
@@ -261,14 +345,23 @@ final class PlayStore {
             context.appendLog("收到匹配确认：\(confirm.nickname)")
             context.sound?.playTurnChime()
             context.showToast("匹配成功！请确认进入对局")
+            context.notifications.deliver(
+                kind: .matchFound,
+                title: "匹配成功",
+                body: "已匹配到 \(confirm.nickname)（\(FoxRankFormatter.formatGrade(Int(confirm.grade)))），请尽快确认进入对局",
+                identifier: "match.\(confirm.sessionID)",
+                userInfo: ["sessionID": "\(confirm.sessionID)"]
+            )
+            context.onRefreshDockBadge?()
             context.notify(.liveGame)
 
         case .autoInviteTimeout(let timeout):
             isAutoMatching = false
             pendingMatchConfirm = nil
-            liveStatusText = "自动匹配已超时（code=\(timeout.result)）"
-            context.appendLog("自动匹配超时：inviter=\(timeout.inviterUID) invitee=\(timeout.inviteeUID)")
-            context.showToast("匹配超时，请重新开始匹配", isError: true)
+            let detail = FoxRoomErrorFormatter.describe(timeout.result, domain: .roomAndInvite)
+            liveStatusText = "自动匹配结束：\(detail)"
+            context.appendLog("自动匹配超时：inviter=\(timeout.inviterUID) invitee=\(timeout.inviteeUID) result=\(timeout.result) (\(detail))")
+            context.showToast("匹配未成功：\(detail)", isError: true)
             context.notify(.liveGame)
 
         case .autoInviteCancelled:
@@ -279,19 +372,24 @@ final class PlayStore {
             context.notify(.liveGame)
 
         case .invitePlayerCancelled(let cancel):
-            if activeInviteSessionID == cancel.sessionID {
-                activeInviteSessionID = nil
+            let wasMine = (outgoingInvite?.sessionID == cancel.sessionID)
+            if wasMine {
+                let targetName = outgoingInvite?.targetName ?? "对手"
+                clearOutgoingInvite()
+                inviteLookupSummary = "\(targetName) 已取消或拒绝约战邀请（会话 #\(cancel.sessionID)）"
+                context.showToast("\(targetName) 已拒绝或取消约战邀请")
+            } else {
+                inviteLookupSummary = "对手已取消约战邀请（会话 #\(cancel.sessionID)）"
+                context.showToast("对手取消了约战邀请")
             }
             if pendingRuleConfirm?.sessionID == cancel.sessionID {
                 pendingRuleConfirm = nil
             }
-            inviteLookupSummary = "对手已取消约战邀请（会话 #\(cancel.sessionID)）"
-            context.showToast("对手取消了约战邀请")
             context.notify(.liveGame)
 
         case .invitePlayerResult(let notifyRes):
             if notifyRes.result != 0 {
-                activeInviteSessionID = nil
+                clearOutgoingInvite()
                 let msg = "约战反馈：\(FoxRoomErrorFormatter.describe(notifyRes.result))"
                 inviteLookupSummary = msg
                 context.showToast(msg, isError: true)
@@ -299,11 +397,22 @@ final class PlayStore {
             context.notify(.liveGame)
 
         case .gameRuleConfirm(let ruleConfirm):
+            if outgoingInvite?.sessionID == ruleConfirm.sessionID {
+                clearOutgoingInvite()
+            }
             pendingRuleConfirm = ruleConfirm
-            let size = ruleConfirm.rule?.boardSize ?? 19
-            liveStatusText = "收到规则协商请求（\(size)路 · 会话 #\(ruleConfirm.sessionID)）"
+            let info = formatRuleConfirmSummary(ruleConfirm)
+            liveStatusText = info.title
             context.sound?.playTurnChime()
-            context.showToast("收到好友约战规则确认")
+            context.showToast(info.title)
+            context.notifications.deliver(
+                kind: .gameInvite,
+                title: info.title,
+                body: info.detail,
+                identifier: "invite.\(ruleConfirm.sessionID)",
+                userInfo: ["sessionID": "\(ruleConfirm.sessionID)"]
+            )
+            context.onRefreshDockBadge?()
             context.notify(.liveGame)
 
         case .autoInviteMakeRule(let makeRule):
@@ -371,7 +480,7 @@ final class PlayStore {
             pendingMatchConfirm = nil
             pendingRuleConfirm = nil
             pendingAutoInviteMakeRule = nil
-            activeInviteSessionID = nil
+            clearOutgoingInvite()
             context.appendLog("进入对局房间 roomID=\(notifyMsg.roomKey.roomID)")
             Task {
                 await enterLivePlayingRoom(
@@ -455,6 +564,18 @@ final class PlayStore {
                     }
                     if snap.isMyTurn && !self.lastObservedWasMyTurn && snap.moves.count > 0 {
                         self.lastObservedByoyomiTickSec = -1
+                        if NSApp?.isActive == false {
+                            let opponentName = (snap.myColor == .black)
+                                ? (snap.whitePlayer?.nickname ?? "")
+                                : (snap.blackPlayer?.nickname ?? "")
+                            context.notifications.deliver(
+                                kind: .yourTurn,
+                                title: "轮到您落子",
+                                body: "与 \(opponentName.isEmpty ? "对手" : opponentName) 的对局已进行至第 \(snap.moves.count) 手",
+                                identifier: "turn.\(snap.roomKey?.roomID ?? 0)",
+                                userInfo: [:]
+                            )
+                        }
                     }
                     self.lastObservedWasMyTurn = snap.isMyTurn
                     let myClock: GoPlayerClock? = (snap.myColor == .black) ? snap.clocks.black : snap.clocks.white
@@ -462,7 +583,11 @@ final class PlayStore {
                         let secLeft = Int(myClock.dumiaoTime)
                         if secLeft <= 10, secLeft > 0, secLeft != self.lastObservedByoyomiTickSec {
                             self.lastObservedByoyomiTickSec = secLeft
-                            context.sound?.playByoyomiTick(secondsLeft: secLeft)
+                            context.sound?.playByoyomiTick(
+                                secondsLeft: secLeft,
+                                remainingPeriods: Int(myClock.dumiaoNum),
+                                roomID: snap.roomKey?.roomID
+                            )
                         }
                     }
                 } else {
@@ -472,6 +597,7 @@ final class PlayStore {
                     self.liveStatusText = "对局结束：\(snap.gameEndDisplay)"
                     if prevPhase != snap.phase {
                         context.sound?.playTurnChime()
+                        self.handleFinishedOnlineGameAutomation(snapshot: snap)
                     }
                 }
                 if self.playMode != .sandbox {
@@ -1633,7 +1759,7 @@ final class PlayStore {
             if resp.result == 0 {
                 context.showToast("已选择 \(multiTimes) 倍押注")
             } else {
-                context.showToast("选择倍率失败 (code=\(resp.result))", isError: true)
+                context.showToast("选择倍率失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .gameplay))", isError: true)
             }
         } catch {
             context.showToast("倍率请求失败：\(error.localizedDescription)", isError: true)
@@ -1804,41 +1930,287 @@ final class PlayStore {
         context.notify(.liveGame)
     }
 
-    func inviteFriend(targetUID: Int64, boardSize: Int32, mainMinutes: Int32) async {
+    // MARK: - Friend / Lobby Player Invitations (`RM_INVITE_PLAYER_REQUEST = 100133`)
+
+    func inviteEligibility(for targetUID: Int64, status: LobbyPlayerStatus?) -> InviteEligibility {
         guard context.isConnectedFGW else {
-            context.showToast("请先登录野狐账号", isError: true)
-            return
+            return .disabled(reason: "请先登录野狐账号")
         }
-        var rule = ProtoGameRule()
-        rule.boardSize = boardSize
-        rule.jushiTime = mainMinutes * 60
-        rule.dumiaoTime = 30
-        rule.dumiaoNum = 3
+        guard targetUID > 0, targetUID != context.myUID else {
+            return .disabled(reason: "不能向自己发送对弈邀请")
+        }
+        if playMode == .livePlaying && liveSnapshot?.isGameOver != true {
+            return .disabled(reason: "你正在在线对局中，无法发起约战")
+        }
+        if isAutoMatching {
+            return .disabled(reason: "正在自动匹配中，请先取消匹配")
+        }
+        switch status {
+        case .playing:
+            return .disabled(reason: "对方正在对局中")
+        case .matchOfflining:
+            return .disabled(reason: "对方当前离线或暂不接受邀请")
+        case .idle, .watching, .none:
+            return .eligible
+        @unknown default:
+            return .eligible
+        }
+    }
+
+    func updateSavedInviteRulePreset(_ preset: SavedInviteRulePreset) {
+        savedInviteRulePreset = preset
+        context.savedCredentials.savedInviteRulePreset = preset
+        context.savePreferences(context.savedCredentials)
+    }
+
+    func clearOutgoingInvite() {
+        outgoingInviteCountdownTask?.cancel()
+        outgoingInviteCountdownTask = nil
+        outgoingInvite = nil
+    }
+
+    private func startOutgoingInviteCountdown(_ invite: OutgoingGameInvite) {
+        clearOutgoingInvite()
+        outgoingInvite = invite
+        let sessionID = invite.sessionID
+        let targetName = invite.targetName
+        outgoingInviteCountdownTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard var current = self.outgoingInvite, current.sessionID == sessionID else { return }
+                if current.remainingSeconds <= 1 {
+                    self.clearOutgoingInvite()
+                    self.inviteLookupSummary = "向 \(targetName) 的约战邀请已超时"
+                    self.context.showToast("向 \(targetName) 的约战邀请已超时", isError: true)
+                    self.context.notify(.liveGame)
+                    return
+                }
+                current.remainingSeconds -= 1
+                self.outgoingInvite = current
+                self.context.notify(.liveGame)
+            }
+        }
+    }
+
+    @discardableResult
+    func invitePlayer(target: InviteTargetPlayer, preset: SavedInviteRulePreset) async -> Bool {
+        if case .disabled(let reason) = inviteEligibility(for: target.uid, status: target.status) {
+            context.showToast(reason, isError: true)
+            return false
+        }
+
+        // Cancel any previous pending invite cleanly before issuing a new one.
+        if let previous = outgoingInvite {
+            try? await context.sdk.matchmaking.cancelInvite(sessionID: previous.sessionID)
+            clearOutgoingInvite()
+        }
+
+        updateSavedInviteRulePreset(preset)
+        let rule = preset.toProtoGameRule(myUID: context.myUID, targetUID: target.uid)
+        let negotiation = ClientNegotiationInfo(
+            inviterName: context.myNickname,
+            inviterUID: context.myUID,
+            inviteeName: target.displayName,
+            inviteeUID: target.uid,
+            currentNegotiationCount: 1,
+            inviterGrade: context.myGrade,
+            inviteeGrade: target.grade,
+            isInviterSupportModifyRule: true,
+            isInviterSupportMoreTimeOptions: true,
+            isInviterSupportJudgeSituation: true,
+            isInviterSupportResearch: true
+        )
+
         do {
-            let resp = try await context.sdk.matchmaking.invitePlayer(targetUID: targetUID, rule: rule)
+            let resp = try await context.sdk.matchmaking.invitePlayer(
+                targetUID: target.uid,
+                rule: rule,
+                negotiationInfo: negotiation,
+                fieldID: nil
+            )
             if resp.result == 0 {
-                activeInviteSessionID = resp.sessionID
-                context.showToast("已向 UID \(targetUID) 发送约战邀请")
+                let expire: Int32 = resp.expireSeconds > 0 ? Int32(min(resp.expireSeconds, Int64(Int32.max))) : 60
+                let invite = OutgoingGameInvite(
+                    sessionID: resp.sessionID,
+                    targetUID: target.uid,
+                    targetName: target.displayName,
+                    targetRank: target.rankDisplay,
+                    targetGrade: target.grade,
+                    rule: rule,
+                    roomCode: resp.roomCode,
+                    sentAt: Date(),
+                    expireSeconds: expire,
+                    remainingSeconds: expire
+                )
+                startOutgoingInviteCountdown(invite)
+                let codeSuffix = resp.roomCode.isEmpty ? "" : " · 邀请码 \(resp.roomCode)"
+                inviteLookupSummary = "已向 \(target.displayName) 发送约战（\(rule.summaryText)\(codeSuffix)）"
+                liveStatusText = "等待 \(target.displayName) 应答约战…"
+                context.appendLog("发送约战邀请 target=\(target.displayName)(\(target.uid)) session=\(resp.sessionID) rule=\(rule.summaryText)")
+                context.showToast("已向 \(target.displayName) 发送约战邀请")
+                context.notify(.liveGame)
+                return true
             } else {
-                context.showToast("约战邀请失败 (code=\(resp.result))", isError: true)
+                let reason = FoxRoomErrorFormatter.describe(resp.result)
+                inviteLookupSummary = "向 \(target.displayName) 约战失败：\(reason)"
+                context.showToast("约战邀请失败：\(reason)", isError: true)
+                context.notify(.liveGame)
+                return false
             }
         } catch {
+            inviteLookupSummary = "发送约战失败：\(error.localizedDescription)"
             context.showToast("发送约战失败：\(error.localizedDescription)", isError: true)
+            context.notify(.liveGame)
+            return false
         }
-        context.notify(.liveGame)
+    }
+
+    func inviteFriend(targetUID: Int64, boardSize: Int32, mainMinutes: Int32) async {
+        var preset = savedInviteRulePreset
+        preset.boardSize = boardSize
+        preset.mainMinutes = mainMinutes
+        let target = InviteTargetPlayer(uid: targetUID, displayName: "棋友 \(targetUID)")
+        _ = await invitePlayer(target: target, preset: preset)
     }
 
     func cancelActiveInvite() async {
-        guard context.isConnectedFGW, let sessionID = activeInviteSessionID else { return }
+        guard context.isConnectedFGW, let current = outgoingInvite else { return }
+        let sessionID = current.sessionID
+        let targetName = current.targetName
         do {
             try await context.sdk.matchmaking.cancelInvite(sessionID: sessionID)
-            activeInviteSessionID = nil
-            inviteLookupSummary = "已取消约战邀请（会话 #\(sessionID)）"
-            context.showToast(inviteLookupSummary)
+            clearOutgoingInvite()
+            inviteLookupSummary = "已取消对 \(targetName) 的约战邀请（会话 #\(sessionID)）"
+            context.showToast("已取消对 \(targetName) 的约战邀请")
         } catch {
             context.showToast("取消约战失败：\(error.localizedDescription)", isError: true)
         }
         context.notify(.liveGame)
+    }
+
+    func formatRuleConfirmSummary(_ confirm: GameRuleConfirmNotify) -> RuleConfirmDisplayInfo {
+        let neg = confirm.negotiationInfo
+        let oppUser = confirm.inviteUsers.first(where: { $0.uid != context.myUID })
+        let oppUID: Int64 = {
+            if confirm.requesterUID > 0 && confirm.requesterUID != context.myUID {
+                return confirm.requesterUID
+            }
+            if let opp = oppUser, opp.uid > 0 { return opp.uid }
+            if let neg {
+                return neg.inviterUID == context.myUID ? neg.inviteeUID : neg.inviterUID
+            }
+            return confirm.requesterUID
+        }()
+        let oppName: String = {
+            if let opp = oppUser, !opp.nickname.isEmpty { return opp.nickname }
+            if let neg {
+                if neg.inviterUID == oppUID, !neg.inviterName.isEmpty { return neg.inviterName }
+                if neg.inviteeUID == oppUID, !neg.inviteeName.isEmpty { return neg.inviteeName }
+            }
+            return oppUID > 0 ? "棋友 \(oppUID)" : "对手"
+        }()
+        let oppGrade: Int32 = {
+            if let opp = oppUser, opp.grade != 0 { return opp.grade }
+            if let neg {
+                if neg.inviterUID == oppUID, neg.inviterGrade != 0 { return neg.inviterGrade }
+                if neg.inviteeUID == oppUID, neg.inviteeGrade != 0 { return neg.inviteeGrade }
+            }
+            return 0
+        }()
+        let oppRank = oppGrade != 0 ? FoxRankFormatter.formatGrade(Int(oppGrade)) : ""
+        let rankTag = oppRank.isEmpty ? "" : "（\(oppRank)）"
+        let roundNum = max(1, Int(neg?.currentNegotiationCount ?? 1))
+        let roundTag = roundNum > 1 ? " · 第\(roundNum)轮协商" : ""
+        let title = "收到 \(oppName)\(rankTag) 的约战邀请\(roundTag)"
+
+        var detailParts: [String] = []
+        if let rule = confirm.rule {
+            detailParts.append(rule.summaryText)
+            if rule.blackUID == context.myUID && context.myUID > 0 {
+                detailParts.append("你执黑")
+            } else if rule.whiteUID == context.myUID && context.myUID > 0 {
+                detailParts.append("你执白")
+            } else if rule.blackUID == 0 && rule.whiteUID == 0 {
+                detailParts.append("猜先")
+            }
+        }
+        if confirm.timeoutSeconds > 0 {
+            detailParts.append("限时 \(confirm.timeoutSeconds)s")
+        }
+        let detail = detailParts.isEmpty
+            ? "确认规则后将自动进入在线对局房间。"
+            : detailParts.joined(separator: " · ")
+
+        return RuleConfirmDisplayInfo(
+            opponentUID: oppUID,
+            opponentName: oppName,
+            opponentRank: oppRank,
+            title: title,
+            detail: detail,
+            canChangeRule: confirm.canChangeRule
+        )
+    }
+
+    @discardableResult
+    func proposeChangedGameRule(for confirm: GameRuleConfirmNotify, preset: SavedInviteRulePreset) async -> Bool {
+        guard context.isConnectedFGW else {
+            context.showToast("请先登录野狐账号", isError: true)
+            return false
+        }
+        updateSavedInviteRulePreset(preset)
+        let info = formatRuleConfirmSummary(confirm)
+        let newRule = preset.toProtoGameRule(myUID: context.myUID, targetUID: info.opponentUID)
+
+        var updatedNeg = confirm.negotiationInfo ?? ClientNegotiationInfo(
+            inviterName: info.opponentName,
+            inviterUID: info.opponentUID,
+            inviteeName: context.myNickname,
+            inviteeUID: context.myUID
+        )
+        updatedNeg.currentNegotiationCount = max(1, updatedNeg.currentNegotiationCount) + 1
+        updatedNeg.rawData = Data()
+
+        do {
+            let code = try await context.sdk.matchmaking.changeGameRule(
+                sessionID: confirm.sessionID,
+                rule: newRule,
+                negotiationInfo: updatedNeg
+            )
+            if code == 0 {
+                if pendingRuleConfirm?.sessionID == confirm.sessionID {
+                    pendingRuleConfirm = nil
+                }
+                let waitSec = confirm.timeoutSeconds > 0 ? confirm.timeoutSeconds : 60
+                startOutgoingInviteCountdown(
+                    OutgoingGameInvite(
+                        sessionID: confirm.sessionID,
+                        targetUID: info.opponentUID,
+                        targetName: info.opponentName,
+                        targetRank: info.opponentRank,
+                        targetGrade: 0,
+                        rule: newRule,
+                        roomCode: "",
+                        sentAt: Date(),
+                        expireSeconds: waitSec,
+                        remainingSeconds: waitSec
+                    )
+                )
+                inviteLookupSummary = "已向 \(info.opponentName) 回发修改规则（\(newRule.summaryText)）"
+                context.showToast("已发送修改后的规则提议，等待对手确认")
+                context.notify(.liveGame)
+                return true
+            } else {
+                let reason = FoxRoomErrorFormatter.describe(code)
+                context.showToast("提交修改规则失败：\(reason)", isError: true)
+                context.notify(.liveGame)
+                return false
+            }
+        } catch {
+            context.showToast("提交修改规则失败：\(error.localizedDescription)", isError: true)
+            context.notify(.liveGame)
+            return false
+        }
     }
 
     func answerGameRuleConfirm(accept: Bool) async {
@@ -1924,7 +2296,7 @@ final class PlayStore {
                 }
                 inviteLookupSummary = "挑战赛房间 #\(rk.roomID) · 围观 \(info.obMemberCount) 人 · 已报名 \(challengeRegisterCount) 人"
             } else {
-                inviteLookupSummary = info.result == 0 ? "当前暂无进行中的擂台挑战赛" : "查询挑战赛失败 (code=\(info.result))"
+                inviteLookupSummary = info.result == 0 ? "当前暂无进行中的擂台挑战赛" : "查询挑战赛失败：\(FoxRoomErrorFormatter.describe(info.result, domain: .roomAndInvite))"
             }
         } catch {
             context.showToast("查询挑战赛失败：\(error.localizedDescription)", isError: true)
@@ -1943,7 +2315,7 @@ final class PlayStore {
                 context.showToast("已成功报名挑战赛队列")
                 await loadActiveChallengeRoom()
             } else {
-                let msg = resp.resultDesc.isEmpty ? "报名失败 (code=\(resp.result))" : resp.resultDesc
+                let msg = resp.resultDesc.isEmpty ? "报名失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .roomAndInvite))" : resp.resultDesc
                 context.showToast(msg, isError: true)
             }
         } catch {
@@ -1961,7 +2333,7 @@ final class PlayStore {
                 context.showToast("已退出挑战赛报名队列")
                 await loadActiveChallengeRoom()
             } else {
-                context.showToast("取消报名失败 (code=\(resp.result))", isError: true)
+                context.showToast("取消报名失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .roomAndInvite))", isError: true)
             }
         } catch {
             context.showToast("取消报名失败：\(error.localizedDescription)", isError: true)
@@ -1977,7 +2349,7 @@ final class PlayStore {
                 challengeAllowNotify = allowNotify
                 context.showToast(allowNotify ? "已开启挑战赛开赛提醒" : "已开启挑战赛免打扰")
             } else {
-                context.showToast("设置免打扰失败 (code=\(code))", isError: true)
+                context.showToast("设置免打扰失败：\(FoxRoomErrorFormatter.describe(code, domain: .roomAndInvite))", isError: true)
             }
         } catch {
             context.showToast("设置挑战赛提醒失败：\(error.localizedDescription)", isError: true)
@@ -2047,7 +2419,7 @@ final class PlayStore {
                 inviteLookupSummary = "挑战房 #\(roomID) · \(roomSummary) · 围观 \(resp.obMemberCount) 人 · 剩余 \(resp.remainTimeSeconds)s"
                 context.showToast(inviteLookupSummary)
             } else {
-                inviteLookupSummary = "查询挑战房 #\(roomID) 失败 (code=\(resp.result))"
+                inviteLookupSummary = "查询挑战房 #\(roomID) 失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .roomAndInvite))"
                 context.showToast(inviteLookupSummary, isError: true)
             }
         } catch {
@@ -2061,16 +2433,138 @@ final class PlayStore {
             context.showToast("请先登录野狐账号", isError: true)
             return
         }
+        let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
         do {
-            let resp = try await context.sdk.matchmaking.lookupInviteRoomCode(code)
-            inviteLookupSummary = resp.result == 0
-                ? "邀请码有效 · 会话 #\(resp.sessionID) · 棋盘 \(resp.rule?.boardSize ?? 19) 路"
-                : "邀请码无效 (code=\(resp.result))"
+            let resp = try await context.sdk.matchmaking.lookupInviteRoomCode(cleaned)
+            if resp.result == 0 {
+                lastLookedUpRoomCode = cleaned
+                lastLookedUpRoomSessionID = resp.sessionID
+                lastLookedUpRoomRule = resp.rule
+                inviteLookupSummary = "邀请码有效 · 会话 #\(resp.sessionID) · 棋盘 \(resp.rule?.boardSize ?? 19) 路（可点击「一键加入约战」）"
+            } else {
+                lastLookedUpRoomCode = ""
+                lastLookedUpRoomSessionID = 0
+                lastLookedUpRoomRule = nil
+                inviteLookupSummary = "邀请码无效：\(FoxRoomErrorFormatter.describe(resp.result, domain: .roomAndInvite))"
+            }
             context.showToast(inviteLookupSummary, isError: resp.result != 0)
         } catch {
             context.showToast("查询邀请码失败：\(error.localizedDescription)", isError: true)
         }
         context.notify(.liveGame)
+    }
+
+    /// Looks up a 6-digit invite room code and immediately accepts the invitation rule to enter the match room.
+    func joinInviteRoomCode(_ code: String) async {
+        guard context.isConnectedFGW else {
+            context.showToast("请先登录野狐账号", isError: true)
+            return
+        }
+        let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            context.showToast("请输入 6 位邀请码", isError: true)
+            return
+        }
+        do {
+            let lookupResp = try await context.sdk.matchmaking.lookupInviteRoomCode(cleaned)
+            guard lookupResp.result == 0, lookupResp.sessionID > 0 else {
+                let errText = FoxRoomErrorFormatter.describe(lookupResp.result, domain: .roomAndInvite)
+                inviteLookupSummary = "加入邀请码失败：\(errText)"
+                context.showToast(inviteLookupSummary, isError: true)
+                context.notify(.liveGame)
+                return
+            }
+            lastLookedUpRoomCode = cleaned
+            lastLookedUpRoomSessionID = lookupResp.sessionID
+            lastLookedUpRoomRule = lookupResp.rule
+            let answerCode = try await context.sdk.matchmaking.answerGameRule(
+                sessionID: lookupResp.sessionID,
+                accept: true,
+                rule: lookupResp.rule
+            )
+            if answerCode == 0 {
+                inviteLookupSummary = "已接受邀请码 \(cleaned)（会话 #\(lookupResp.sessionID)），正在进入对局室…"
+                context.showToast(inviteLookupSummary)
+            } else {
+                let errText = FoxRoomErrorFormatter.describe(answerCode, domain: .roomAndInvite)
+                inviteLookupSummary = "应战失败：\(errText)"
+                context.showToast(inviteLookupSummary, isError: true)
+            }
+        } catch {
+            context.showToast("邀请码加入失败：\(error.localizedDescription)", isError: true)
+        }
+        context.notify(.liveGame)
+    }
+
+    /// Automatically archives finished online games to Application Support SGF storage
+    /// and optionally enqueues them for background KataGo full-game review.
+    func handleFinishedOnlineGameAutomation(snapshot: LiveGameSnapshot) {
+        guard playMode == .livePlaying, !snapshot.moves.isEmpty else { return }
+        if let rk = snapshot.roomKey, lastAutoSavedRoomID == rk.roomID { return }
+        lastAutoSavedRoomID = snapshot.roomKey?.roomID
+
+        let config = context.localKataGoConfig
+        let sgf = snapshot.sgfGame(fallbackRules: config.ruleSet, fallbackKomi: config.defaultKomi)
+        let blackName = sgf.blackPlayer.isEmpty ? "黑方" : sgf.blackPlayer
+        let whiteName = sgf.whitePlayer.isEmpty ? "白方" : sgf.whitePlayer
+        let outcome = sgf.result.isEmpty ? "已终局" : sgf.result
+        let title = "\(blackName) vs \(whiteName) · \(outcome)"
+
+        if context.autoSaveFinishedGames {
+            if let savedURL = Self.autoSaveSGF(sgf, uid: context.myUID) {
+                lastAutoSavedGameURL = savedURL
+                context.appendLog("终局棋谱已自动存档：\(savedURL.path)")
+                context.showToast("终局棋谱已自动存档：\(savedURL.lastPathComponent)")
+            }
+        }
+
+        if context.autoQueueFinishedGameReview {
+            context.onAutoQueueFinishedGame?(sgf, title)
+            context.appendLog("终局棋谱已自动加入后台 KataGo 复盘队列：\(title)")
+        }
+
+        if NSApp?.isActive == false {
+            context.notifications.deliver(
+                kind: .gameFinished,
+                title: "对局结束",
+                body: "\(blackName) vs \(whiteName)：\(outcome)",
+                identifier: "finished.\(snapshot.roomKey?.roomID ?? 0)",
+                userInfo: [:]
+            )
+        }
+    }
+
+    static func autoSavedGamesDirectory(uid: Int64) -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let scope = uid > 0 ? "uid_\(uid)" : "guest"
+        return base
+            .appendingPathComponent("OpenFoxGo", isDirectory: true)
+            .appendingPathComponent("Games", isDirectory: true)
+            .appendingPathComponent(scope, isDirectory: true)
+    }
+
+    @discardableResult
+    static func autoSaveSGF(_ sgf: SGFGame, uid: Int64, directoryOverride: URL? = nil) -> URL? {
+        let dir = directoryOverride ?? autoSavedGamesDirectory(uid: uid)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let tsFormatter = DateFormatter()
+            tsFormatter.dateFormat = "yyyyMMdd-HHmmss"
+            let stamp = tsFormatter.string(from: Date())
+            func sanitize(_ s: String) -> String {
+                let bad = CharacterSet(charactersIn: "/:\\?%*|\"<> ")
+                let cleaned = s.components(separatedBy: bad).joined(separator: "_")
+                return cleaned.isEmpty ? "Player" : String(cleaned.prefix(20))
+            }
+            let fileName = "\(stamp)-\(sanitize(sgf.blackPlayer))-vs-\(sanitize(sgf.whitePlayer)).sgf"
+            let fileURL = dir.appendingPathComponent(fileName)
+            try sgf.serialize().write(to: fileURL, atomically: true, encoding: .utf8)
+            return fileURL
+        } catch {
+            return nil
+        }
     }
 
     var playReviewSummary: GameReviewSummary? {
@@ -2129,6 +2623,100 @@ final class PlayStore {
     private var cachedSpectateBoardKey: SpectateBoardCacheKey?
     private var cachedSpectateBoard: SpectateDisplayBoard?
     private var inspectAnalysisDebounceTask: Task<Void, Never>?
+
+    // Spectate Trial Variation / Room Shared Branch Replay (`PCChat 26009` / `26007`)
+    var spectateTrialBaseTurn: Int?
+    var spectateTrialMoves: [GoMove] = []
+    var spectateTrialTitle: String = ""
+
+    var isViewingSpectateTrialBranch: Bool {
+        spectateTrialBaseTurn != nil && !spectateTrialMoves.isEmpty
+    }
+
+    func loadSpectateVariationBranch(_ branch: PCChatSetPieceBranch, senderName: String) {
+        guard playMode == .spectating, let snap = liveSnapshot else { return }
+        guard !branch.moves.isEmpty else {
+            context.showToast("该变化图未包含落子坐标数据", isError: true)
+            return
+        }
+        let baseTurn: Int
+        if branch.startRound > 0 {
+            baseTurn = max(0, min(snap.moves.count, Int(branch.startRound) - 1))
+        } else {
+            baseTurn = effectiveDisplayedPlayTurn
+        }
+        var mapped: [GoMove] = []
+        for (idx, mv) in branch.moves.enumerated() {
+            let x = Int(mv.x)
+            let y = Int(mv.y)
+            guard x >= 0, x < snap.boardSize, y >= 0, y < snap.boardSize else { continue }
+            mapped.append(GoMove(index: idx + 1, color: mv.stoneColor, x: x, y: y))
+        }
+        guard !mapped.isEmpty else {
+            context.showToast("变化图坐标无效", isError: true)
+            return
+        }
+        spectateTrialBaseTurn = baseTurn
+        spectateTrialMoves = mapped
+        let note = branch.comment.isEmpty ? branch.desc : branch.comment
+        let author = senderName.isEmpty ? "棋友" : senderName
+        spectateTrialTitle = note.isEmpty ? "\(author) 分享的变化图" : "\(author)：\(note)"
+        cachedSpectateBoardKey = nil
+        cachedSpectateBoard = nil
+        context.showToast("已在棋盘加载变化图（第 \(baseTurn) 手起，共 \(mapped.count) 手）")
+        context.notify(.liveGame)
+    }
+
+    func placeSpectateTrialStone(x: Int, y: Int) {
+        guard playMode == .spectating, let snap = liveSnapshot else { return }
+        let baseTurn = spectateTrialBaseTurn ?? effectiveDisplayedPlayTurn
+        let prefix = Array(snap.moves.prefix(max(0, min(snap.moves.count, baseTurn))))
+        let combined = prefix + spectateTrialMoves
+        let nextColor: GoStoneColor
+        if let last = combined.last {
+            nextColor = last.color.opposite
+        } else {
+            nextColor = .black
+        }
+        var engine = GoBoardEngine.replay(boardSize: snap.boardSize, moves: combined)
+        let trialMove = GoMove(index: spectateTrialMoves.count + 1, color: nextColor, x: x, y: y)
+        do {
+            _ = try engine.play(trialMove)
+        } catch {
+            return
+        }
+        if spectateTrialBaseTurn == nil {
+            spectateTrialBaseTurn = baseTurn
+            spectateTrialTitle = "观战试下变化（第 \(baseTurn) 手起）"
+        }
+        spectateTrialMoves.append(trialMove)
+        cachedSpectateBoardKey = nil
+        cachedSpectateBoard = nil
+        context.sound?.playStonePlace()
+        context.notify(.liveGame)
+    }
+
+    func undoSpectateTrialStone() {
+        guard !spectateTrialMoves.isEmpty else { return }
+        spectateTrialMoves.removeLast()
+        if spectateTrialMoves.isEmpty {
+            spectateTrialBaseTurn = nil
+            spectateTrialTitle = ""
+        }
+        cachedSpectateBoardKey = nil
+        cachedSpectateBoard = nil
+        context.notify(.liveGame)
+    }
+
+    func clearSpectateTrialBranch() {
+        guard spectateTrialBaseTurn != nil || !spectateTrialMoves.isEmpty else { return }
+        spectateTrialBaseTurn = nil
+        spectateTrialMoves = []
+        spectateTrialTitle = ""
+        cachedSpectateBoardKey = nil
+        cachedSpectateBoard = nil
+        context.notify(.liveGame)
+    }
 
     func inspectPlayTurn(_ turn: Int?) {
         let maxTurn = activePlayTurnCount
@@ -2193,12 +2781,13 @@ final class PlayStore {
 
     func seekSpectateToLive() {
         guard playMode == .spectating else { return }
+        clearSpectateTrialBranch()
         inspectPlayTurn(nil)
     }
 
     var isSpectatingHistory: Bool {
         guard playMode == .spectating, let snap = liveSnapshot else { return false }
-        return effectiveDisplayedPlayTurn < snap.moves.count
+        return isViewingSpectateTrialBranch || effectiveDisplayedPlayTurn < snap.moves.count
     }
 
     /// Replays and caches the board state at `effectiveDisplayedPlayTurn` while spectating.
@@ -2206,6 +2795,25 @@ final class PlayStore {
     var spectateDisplayBoard: SpectateDisplayBoard? {
         guard playMode == .spectating, let snap = liveSnapshot else { return nil }
         let total = snap.moves.count
+        if let trialBase = spectateTrialBaseTurn, !spectateTrialMoves.isEmpty {
+            let clampedBase = max(0, min(total, trialBase))
+            let combined = Array(snap.moves.prefix(clampedBase)) + spectateTrialMoves
+            let engine = GoBoardEngine.replay(boardSize: snap.boardSize, moves: combined)
+            let lastMove: (x: Int, y: Int)? = combined.last.flatMap { m in
+                guard let mx = m.x, let my = m.y else { return nil }
+                return (x: mx, y: my)
+            }
+            return SpectateDisplayBoard(
+                boardSize: snap.boardSize,
+                grid: engine.grid,
+                moves: combined,
+                lastMove: lastMove,
+                blackCaptures: engine.blackCaptures,
+                whiteCaptures: engine.whiteCaptures,
+                displayedTurn: clampedBase,
+                totalTurns: total
+            )
+        }
         let targetTurn = max(0, min(total, effectiveDisplayedPlayTurn))
         if targetTurn == total {
             let lastMove: (x: Int, y: Int)? = snap.moves.last.flatMap { m in

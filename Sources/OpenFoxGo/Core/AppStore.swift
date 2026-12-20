@@ -146,6 +146,20 @@ final class AppStore {
         account = AccountStore(context: context)
         diagnostics = DiagnosticsStore(context: context)
         updates = UpdateStore(context: context)
+        context.onAutoQueueFinishedGame = { [weak reviewQueue] sgf, title in
+            _ = reviewQueue?.enqueue(rawSGF: sgf.serialize(), title: title)
+        }
+        context.onRefreshDockBadge = { [weak self] in
+            self?.refreshDockBadge()
+        }
+    }
+
+    func refreshDockBadge() {
+        var total = community.totalUnreadPrivateCount
+        if play.pendingRuleConfirm != nil { total += 1 }
+        if play.pendingMatchConfirm != nil { total += 1 }
+        if play.pendingAutoInviteMakeRule != nil { total += 1 }
+        context.notifications.setDockBadgeCount(total)
     }
 
     func startObservers() {
@@ -381,7 +395,7 @@ final class AppStore {
         do {
             let resp = try await context.sdk.httpClient.fetchThirdPartyLoginQRCode()
             context.qrCodeURL = resp.url
-            context.authFeedback = resp.isSuccess ? "二维码已刷新，请使用野狐移动端扫码" : "获取二维码失败 (code=\(resp.result))"
+            context.authFeedback = resp.isSuccess ? "二维码已刷新，请使用野狐移动端扫码" : "获取二维码失败：\(FoxRoomErrorFormatter.describe(Int32(resp.result), domain: .auth))"
             context.notify(.auth)
         } catch {
             context.authFeedback = "获取二维码失败：\(error.localizedDescription)"
@@ -482,16 +496,22 @@ final class AppStore {
         }
     }
 
-    private func postLoginSync() async {
+    private func postLoginSync(isReconnect: Bool = false) async {
         let revision = sessionRevision
         guard context.isConnectedFGW, !isDisconnecting else { return }
         let lock = try? await context.sdk.matchmaking.queryActiveGameLock()
         guard revision == sessionRevision, context.isConnectedFGW else { return }
         if let roomKey = lock?.activeRoomKey {
             play.pendingActiveGameLock = roomKey
-            context.appendLog("检测到进行中的对局 roomID=\(roomKey.roomID)，等待用户确认重连")
-            context.showToast("检测到未完成对局 #\(roomKey.roomID)，可在大厅顶部横幅一键重连返回房间")
-            context.notify(.liveGame)
+            if isReconnect && context.autoRejoinOnReconnect {
+                context.appendLog("断线重连后检测到进行中的对局 roomID=\(roomKey.roomID)，正在自动拉回房间")
+                context.showToast("已检测到进行中的对局 #\(roomKey.roomID)，正在自动返回房间…")
+                await play.reconnectPendingGameLock()
+            } else {
+                context.appendLog("检测到进行中的对局 roomID=\(roomKey.roomID)，等待用户确认重连")
+                context.showToast("检测到未完成对局 #\(roomKey.roomID)，可在大厅顶部横幅一键重连返回房间")
+                context.notify(.liveGame)
+            }
         }
 
         _ = try? await context.sdk.social.reportOnlineState(.online)
@@ -674,7 +694,7 @@ final class AppStore {
             context.appendLog("FGW 快速重连成功 svrID=\(loginResp.fgwServerID) handle=\(loginResp.fgwHandle)")
             startSessionMaintenanceLoop()
             await play.attachLiveGameSession()
-            Task { await postLoginSync() }
+            Task { await postLoginSync(isReconnect: true) }
             return true
         }
 
@@ -689,7 +709,7 @@ final class AppStore {
                 context.appendLog("已通过 HTTP 刷新 Token 并恢复 FGW 连接 svrID=\(loginResp.fgwServerID)")
                 startSessionMaintenanceLoop()
                 await play.attachLiveGameSession()
-                Task { await postLoginSync() }
+                Task { await postLoginSync(isReconnect: true) }
                 return true
             }
         }
@@ -768,7 +788,7 @@ final class AppStore {
                 context.showToast("已刷新野狐会话令牌")
                 context.notify(.auth, .accountInbox)
             } else {
-                context.showToast(resp.resultDesc ?? "刷新令牌返回 (code=\(resp.result))", isError: true)
+                context.showToast(resp.resultDesc ?? "刷新令牌失败：\(FoxRoomErrorFormatter.describe(Int32(resp.result), domain: .auth))", isError: true)
             }
         } catch {
             context.showToast("刷新会话令牌失败：\(error.localizedDescription)", isError: true)

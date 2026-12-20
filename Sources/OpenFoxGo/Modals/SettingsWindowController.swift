@@ -122,6 +122,11 @@ final class SettingsWindowController: NSWindowController {
     private let gameStartSoundCheck = NSButton(checkboxWithTitle: "对局开始提示音", target: nil, action: nil)
     private let turnChimeCheck = NSButton(checkboxWithTitle: "轮到我方落子与终局提示音", target: nil, action: nil)
     private let byoyomiTickCheck = NSButton(checkboxWithTitle: "读秒倒计时滴答音（最后 10 秒）", target: nil, action: nil)
+    private let voiceCountdownCheck = NSButton(checkboxWithTitle: "中文语音读秒播报（10~1 倒数与最后一次读秒提醒）", target: nil, action: nil)
+    private let autoSaveFinishedCheck = NSButton(checkboxWithTitle: "终局自动保存 SGF 棋谱到本地存档目录", target: nil, action: nil)
+    private let autoQueueReviewCheck = NSButton(checkboxWithTitle: "终局自动加入后台 KataGo 复盘队列", target: nil, action: nil)
+    private let autoRejoinReconnectCheck = NSButton(checkboxWithTitle: "断线重连后自动拉回进行中的对局", target: nil, action: nil)
+    private let desktopNotificationsCheck = NSButton(checkboxWithTitle: "启用 macOS 桌面原生通知与 Dock 角标提醒（约战/轮到落子/私聊）", target: nil, action: nil)
     private var previewAudioButtons: [NSButton] = []
 
     // MARK: - Pane 3: AI & Board Visualization
@@ -518,6 +523,9 @@ final class SettingsWindowController: NSWindowController {
         byoyomiTickCheck.target = self
         byoyomiTickCheck.action = #selector(byoyomiTickToggled)
 
+        voiceCountdownCheck.target = self
+        voiceCountdownCheck.action = #selector(voiceCountdownToggled)
+
         let row1 = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
             stoneSoundCheck,
             UIFactory.spacer(),
@@ -539,10 +547,14 @@ final class SettingsWindowController: NSWindowController {
             UIFactory.spacer(),
             makePreviewButton(title: "试听读秒", selector: #selector(previewByoyomiSound)),
         ])
+        let row5 = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
+            voiceCountdownCheck,
+            UIFactory.spacer(),
+        ])
 
         return makeSectionCard(
             title: "分场景音效提醒",
-            rows: [row1, row2, row3, row4]
+            rows: [row1, row2, row3, row4, row5]
         )
     }
 
@@ -651,6 +663,18 @@ final class SettingsWindowController: NSWindowController {
         autoReconnectCheck.target = self
         autoReconnectCheck.action = #selector(autoReconnectToggled)
 
+        autoRejoinReconnectCheck.target = self
+        autoRejoinReconnectCheck.action = #selector(autoRejoinReconnectToggled)
+
+        autoSaveFinishedCheck.target = self
+        autoSaveFinishedCheck.action = #selector(autoSaveFinishedToggled)
+
+        autoQueueReviewCheck.target = self
+        autoQueueReviewCheck.action = #selector(autoQueueReviewToggled)
+
+        desktopNotificationsCheck.target = self
+        desktopNotificationsCheck.action = #selector(desktopNotificationsToggled)
+
         reconnectNowBtn.target = self
         reconnectNowBtn.action = #selector(reconnectNowClicked)
 
@@ -663,11 +687,15 @@ final class SettingsWindowController: NSWindowController {
         ])
 
         return makeSectionCard(
-            title: "网关连接与稳定性",
+            title: "网关连接、终局自动化与通知",
             trailingBadge: networkStatusPill,
             rows: [
                 networkDetailLabel,
                 autoReconnectCheck,
+                autoRejoinReconnectCheck,
+                autoSaveFinishedCheck,
+                autoQueueReviewCheck,
+                desktopNotificationsCheck,
                 actionRow,
             ]
         )
@@ -837,7 +865,8 @@ final class SettingsWindowController: NSWindowController {
         gameStartSoundCheck.state = store.settings.gameStartSoundEnabled ? .on : .off
         turnChimeCheck.state = store.settings.turnChimeEnabled ? .on : .off
         byoyomiTickCheck.state = store.settings.byoyomiTickEnabled ? .on : .off
-        for chk in [stoneSoundCheck, gameStartSoundCheck, turnChimeCheck, byoyomiTickCheck] {
+        voiceCountdownCheck.state = store.settings.voiceCountdownEnabled ? .on : .off
+        for chk in [stoneSoundCheck, gameStartSoundCheck, turnChimeCheck, byoyomiTickCheck, voiceCountdownCheck] {
             chk.isEnabled = audioOn
         }
         for btn in previewAudioButtons {
@@ -874,6 +903,10 @@ final class SettingsWindowController: NSWindowController {
             networkDetailLabel.stringValue = "当前未连接野狐 FGW 实时网关（本地摆棋、打谱与本地 AI 仍可完整离线使用）"
         }
         autoReconnectCheck.state = store.context.autoReconnectEnabled ? .on : .off
+        autoRejoinReconnectCheck.state = store.settings.autoRejoinOnReconnect ? .on : .off
+        autoSaveFinishedCheck.state = store.settings.autoSaveFinishedGames ? .on : .off
+        autoQueueReviewCheck.state = store.settings.autoQueueFinishedGameReview ? .on : .off
+        desktopNotificationsCheck.state = store.settings.desktopNotificationsEnabled ? .on : .off
         reconnectNowBtn.isEnabled = !store.isReconnectingFGW && (store.context.isConnectedFGW || store.context.savedCredentials.hasSavedLoginCredentials)
         clearCredsBtn.isEnabled = store.context.savedCredentials.hasSavedLoginCredentials
     }
@@ -1000,6 +1033,31 @@ final class SettingsWindowController: NSWindowController {
     @objc private func byoyomiTickToggled() {
         guard !isReloadingUI else { return }
         store.settings.setByoyomiTickEnabled(byoyomiTickCheck.state == .on)
+    }
+
+    @objc private func voiceCountdownToggled() {
+        guard !isReloadingUI else { return }
+        store.settings.setVoiceCountdownEnabled(voiceCountdownCheck.state == .on)
+    }
+
+    @objc private func autoRejoinReconnectToggled() {
+        guard !isReloadingUI else { return }
+        store.settings.setAutoRejoinOnReconnect(autoRejoinReconnectCheck.state == .on)
+    }
+
+    @objc private func autoSaveFinishedToggled() {
+        guard !isReloadingUI else { return }
+        store.settings.setAutoSaveFinishedGames(autoSaveFinishedCheck.state == .on)
+    }
+
+    @objc private func autoQueueReviewToggled() {
+        guard !isReloadingUI else { return }
+        store.settings.setAutoQueueFinishedGameReview(autoQueueReviewCheck.state == .on)
+    }
+
+    @objc private func desktopNotificationsToggled() {
+        guard !isReloadingUI else { return }
+        store.settings.setDesktopNotificationsEnabled(desktopNotificationsCheck.state == .on)
     }
 
     @objc private func previewStoneSound() { GoSoundEngine.shared.playPreview(.stonePlace) }

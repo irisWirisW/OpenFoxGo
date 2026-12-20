@@ -41,11 +41,14 @@ final class GoSoundEngine {
     var gameStartSoundEnabled: Bool = true
     var turnChimeEnabled: Bool = true
     var byoyomiTickEnabled: Bool = true
+    var voiceCountdownEnabled: Bool = false
 
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
+    private let speechSynthesizer = AVSpeechSynthesizer()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
     private var isEngineAttached = false
+    private var lastAnnouncedFinalPeriodRoomID: Int32?
 
     private var stoneBuffers: [AVAudioPCMBuffer] = []
     private var captureBuffer: AVAudioPCMBuffer?
@@ -65,7 +68,8 @@ final class GoSoundEngine {
         stoneSoundEnabled: Bool,
         gameStartSoundEnabled: Bool,
         turnChimeEnabled: Bool,
-        byoyomiTickEnabled: Bool
+        byoyomiTickEnabled: Bool,
+        voiceCountdownEnabled: Bool = false
     ) {
         self.isMuted = isMuted
         self.volume = max(0.0, min(1.0, volume))
@@ -73,6 +77,7 @@ final class GoSoundEngine {
         self.gameStartSoundEnabled = gameStartSoundEnabled
         self.turnChimeEnabled = turnChimeEnabled
         self.byoyomiTickEnabled = byoyomiTickEnabled
+        self.voiceCountdownEnabled = voiceCountdownEnabled
     }
 
     /// Pre-warms `AVAudioEngine` so the very first stone's 2ms clack transient
@@ -104,13 +109,56 @@ final class GoSoundEngine {
         schedule(chimeBuffer)
     }
 
-    func playByoyomiTick(secondsLeft: Int) {
-        guard !isMuted, byoyomiTickEnabled, secondsLeft > 0, secondsLeft <= 10 else { return }
-        if secondsLeft <= 3, let urgent = tickUrgentBuffer {
-            schedule(urgent)
-        } else if let normal = tickNormalBuffer {
-            schedule(normal)
+    func playByoyomiTick(secondsLeft: Int, remainingPeriods: Int? = nil, roomID: Int32? = nil) {
+        guard !isMuted, secondsLeft > 0, secondsLeft <= 10 else { return }
+        if byoyomiTickEnabled {
+            if secondsLeft <= 3, let urgent = tickUrgentBuffer {
+                schedule(urgent)
+            } else if let normal = tickNormalBuffer {
+                schedule(normal)
+            }
         }
+        if voiceCountdownEnabled {
+            if let periods = remainingPeriods, periods == 1, secondsLeft == 10,
+               roomID == nil || lastAnnouncedFinalPeriodRoomID != roomID {
+                lastAnnouncedFinalPeriodRoomID = roomID
+                speakChinese("最后一次读秒，十")
+            } else {
+                speakChinese(Self.chineseCountdownWord(secondsLeft))
+            }
+        }
+    }
+
+    func resetFinalPeriodVoiceFlag() {
+        lastAnnouncedFinalPeriodRoomID = nil
+    }
+
+    private static func chineseCountdownWord(_ seconds: Int) -> String {
+        switch seconds {
+        case 10: return "十"
+        case 9: return "九"
+        case 8: return "八"
+        case 7: return "七"
+        case 6: return "六"
+        case 5: return "五"
+        case 4: return "四"
+        case 3: return "三"
+        case 2: return "二"
+        case 1: return "一"
+        default: return "\(seconds)"
+        }
+    }
+
+    private func speakChinese(_ text: String) {
+        guard !isMuted, Bundle.main.bundleURL.pathExtension == "app" else { return }
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+        }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        utterance.volume = max(0.15, min(1.0, volume))
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.08
+        speechSynthesizer.speak(utterance)
     }
 
     /// Plays a one-shot audition sound from the Settings panel (respects current volume; plays even if that category toggle is currently unchecked).

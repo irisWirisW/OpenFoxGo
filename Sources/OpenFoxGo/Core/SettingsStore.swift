@@ -64,6 +64,11 @@ final class SettingsStore {
     var gameStartSoundEnabled: Bool { GoSoundEngine.shared.gameStartSoundEnabled }
     var turnChimeEnabled: Bool { GoSoundEngine.shared.turnChimeEnabled }
     var byoyomiTickEnabled: Bool { GoSoundEngine.shared.byoyomiTickEnabled }
+    var voiceCountdownEnabled: Bool { GoSoundEngine.shared.voiceCountdownEnabled }
+    var autoSaveFinishedGames: Bool { context.autoSaveFinishedGames }
+    var autoQueueFinishedGameReview: Bool { context.autoQueueFinishedGameReview }
+    var autoRejoinOnReconnect: Bool { context.autoRejoinOnReconnect }
+    var desktopNotificationsEnabled: Bool { context.desktopNotificationsEnabled }
     private var needsInitialKataGoAutoDiscover: Bool = false
 
     private let play: PlayStore
@@ -97,7 +102,8 @@ final class SettingsStore {
             stoneSoundEnabled: loaded.stoneSoundEnabled,
             gameStartSoundEnabled: loaded.gameStartSoundEnabled,
             turnChimeEnabled: loaded.turnChimeEnabled,
-            byoyomiTickEnabled: loaded.byoyomiTickEnabled
+            byoyomiTickEnabled: loaded.byoyomiTickEnabled,
+            voiceCountdownEnabled: loaded.voiceCountdownEnabled
         )
     }
 
@@ -224,6 +230,47 @@ final class SettingsStore {
     func setByoyomiTickEnabled(_ enabled: Bool) {
         GoSoundEngine.shared.byoyomiTickEnabled = enabled
         context.savedCredentials.byoyomiTickEnabled = enabled
+        DemoCredentialStore.save(context.savedCredentials)
+        context.notify(.settings)
+    }
+
+    func setVoiceCountdownEnabled(_ enabled: Bool) {
+        GoSoundEngine.shared.voiceCountdownEnabled = enabled
+        context.savedCredentials.voiceCountdownEnabled = enabled
+        DemoCredentialStore.save(context.savedCredentials)
+        context.notify(.settings)
+    }
+
+    func setAutoSaveFinishedGames(_ enabled: Bool) {
+        context.autoSaveFinishedGames = enabled
+        context.savedCredentials.autoSaveFinishedGames = enabled
+        DemoCredentialStore.save(context.savedCredentials)
+        context.notify(.settings)
+    }
+
+    func setAutoQueueFinishedGameReview(_ enabled: Bool) {
+        context.autoQueueFinishedGameReview = enabled
+        context.savedCredentials.autoQueueFinishedGameReview = enabled
+        DemoCredentialStore.save(context.savedCredentials)
+        context.notify(.settings)
+    }
+
+    func setAutoRejoinOnReconnect(_ enabled: Bool) {
+        context.autoRejoinOnReconnect = enabled
+        context.savedCredentials.autoRejoinOnReconnect = enabled
+        DemoCredentialStore.save(context.savedCredentials)
+        context.notify(.settings)
+    }
+
+    func setDesktopNotificationsEnabled(_ enabled: Bool) {
+        context.desktopNotificationsEnabled = enabled
+        context.savedCredentials.desktopNotificationsEnabled = enabled
+        if let svc = context.notifications as? DesktopNotificationService {
+            svc.isEnabled = enabled
+        }
+        if enabled {
+            context.notifications.requestAuthorizationIfNeeded()
+        }
         DemoCredentialStore.save(context.savedCredentials)
         context.notify(.settings)
     }

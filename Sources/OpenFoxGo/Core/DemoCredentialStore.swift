@@ -94,6 +94,144 @@ struct PlayOverlayLayers: OptionSet, Codable, Equatable, Sendable {
     }
 }
 
+/// Stone color choice when sending or counter-proposing a custom game invitation.
+enum InviteColorPreference: Int, Codable, CaseIterable, Equatable, Sendable {
+    /// 猜先（由服务器自动抽签决定黑白）
+    case guess = 0
+    /// 我执黑先行
+    case iPlayBlack = 1
+    /// 我执白后行
+    case iPlayWhite = 2
+
+    var displayName: String {
+        switch self {
+        case .guess: return "猜先"
+        case .iPlayBlack: return "我执黑"
+        case .iPlayWhite: return "我执白"
+        }
+    }
+}
+
+/// Persisted last-used rule preset for friend / lobby player invitations.
+struct SavedInviteRulePreset: Codable, Equatable, Sendable {
+    /// `1` = 段位升降级 (`E_PlayingType_Dan`), `2` = 友谊赛 (`E_PlayingType_Leisure`).
+    var playingType: Int32 = 2
+    /// `19`, `13`, or `9`.
+    var boardSize: Int32 = 19
+    /// `1` = 中国规则 (`E_ChineseRule`), `2` = 日韩规则 (`E_JanpaneseRule`).
+    var chessRule: Int32 = 1
+    /// `0` = 分先, `1` = 让先（不贴目）, `2...9` = 让 2~9 子.
+    var handicap: Int32 = 0
+    var colorPreference: InviteColorPreference = .guess
+    /// Main time in minutes (`JuShiConst`: 1, 5, 10, 15, 20, 30, 40, 60, 90).
+    var mainMinutes: Int32 = 10
+    /// Byoyomi period length in seconds (`DuMiaoConst`: 15, 20, 30, 40, 60).
+    var byoyomiSeconds: Int32 = 30
+    /// Number of byoyomi periods (`DuMiaoNumConst`: 1, 3, 5, 10).
+    var byoyomiPeriods: Int32 = 3
+    var allowRetract: Bool = true
+    var allowJudgeSituation: Bool = true
+    var allowDraw: Bool = true
+
+    static let allowedBoardSizes: [Int32] = [19, 13, 9]
+    static let allowedMainMinutes: [Int32] = [1, 5, 10, 15, 20, 30, 40, 60, 90]
+    static let allowedByoyomiSeconds: [Int32] = [15, 20, 30, 40, 60]
+    static let allowedByoyomiPeriods: [Int32] = [1, 3, 5, 10]
+
+    /// Standard FoxWQ komi representation (`375` = 中国3¾子/7.5目, `650` = 日韩6.5目, `0` = 让先/让子).
+    var resolvedKomi: Int32 {
+        if handicap >= 1 { return 0 }
+        return chessRule == 2 ? 650 : 375
+    }
+
+    var komiDescription: String {
+        if handicap >= 1 { return "不贴目" }
+        return chessRule == 2 ? "黑贴 6.5 目" : "黑贴 3¾ 子（7.5 目）"
+    }
+
+    func toProtoGameRule(myUID: Int64, targetUID: Int64) -> ProtoGameRule {
+        let clampedSize = Self.allowedBoardSizes.contains(boardSize) ? boardSize : 19
+        let clampedHandicap = max(0, min(9, handicap))
+        let resolvedPlayingType: Int32 = (playingType == 1) ? 1 : 2
+        let resolvedChessRule: Int32 = (chessRule == 2) ? 2 : 1
+        let resolvedMainMinutes = max(1, min(90, mainMinutes))
+        let resolvedByoSec = max(15, min(60, byoyomiSeconds))
+        let resolvedByoNum = max(1, min(10, byoyomiPeriods))
+
+        let blackUID: Int64
+        let whiteUID: Int64
+        switch colorPreference {
+        case .guess:
+            blackUID = 0
+            whiteUID = 0
+        case .iPlayBlack:
+            blackUID = myUID
+            whiteUID = targetUID
+        case .iPlayWhite:
+            blackUID = targetUID
+            whiteUID = myUID
+        }
+
+        let komi: Int32 = (clampedHandicap >= 1) ? 0 : (resolvedChessRule == 2 ? 650 : 375)
+        return ProtoGameRule(
+            boardSize: clampedSize,
+            playingType: resolvedPlayingType,
+            handicap: clampedHandicap,
+            komi: komi,
+            blackUID: blackUID,
+            jushiTime: resolvedMainMinutes * 60,
+            dumiaoTime: resolvedByoSec,
+            dumiaoNum: resolvedByoNum,
+            whiteUID: whiteUID,
+            chessRule: resolvedChessRule,
+            allowRetract: allowRetract,
+            allowJudgeSituation: allowJudgeSituation,
+            allowDraw: allowDraw,
+            additionalRule: 0,
+            allowGameResearch: false
+        )
+    }
+
+    static func fromProtoGameRule(_ rule: ProtoGameRule, myUID: Int64) -> SavedInviteRulePreset {
+        var preset = SavedInviteRulePreset()
+        preset.playingType = (rule.playingType == 1) ? 1 : 2
+        preset.boardSize = allowedBoardSizes.contains(rule.boardSize) ? rule.boardSize : 19
+        preset.chessRule = (rule.chessRule == 2) ? 2 : 1
+        preset.handicap = max(0, min(9, rule.handicap))
+        if rule.blackUID == 0 && rule.whiteUID == 0 {
+            preset.colorPreference = .guess
+        } else if myUID > 0 && rule.blackUID == myUID {
+            preset.colorPreference = .iPlayBlack
+        } else if myUID > 0 && rule.whiteUID == myUID {
+            preset.colorPreference = .iPlayWhite
+        } else {
+            preset.colorPreference = .guess
+        }
+        let mins = max(1, rule.jushiTime / 60)
+        preset.mainMinutes = allowedMainMinutes.min(by: { abs($0 - mins) < abs($1 - mins) }) ?? 10
+        preset.byoyomiSeconds = allowedByoyomiSeconds.min(by: { abs($0 - rule.dumiaoTime) < abs($1 - rule.dumiaoTime) }) ?? 30
+        preset.byoyomiPeriods = allowedByoyomiPeriods.min(by: { abs($0 - rule.dumiaoNum) < abs($1 - rule.dumiaoNum) }) ?? 3
+        preset.allowRetract = rule.allowRetract ?? true
+        preset.allowJudgeSituation = rule.allowJudgeSituation ?? true
+        preset.allowDraw = rule.allowDraw ?? true
+        return preset
+    }
+}
+
+/// Locally tracked entry for a player added to the FoxWQ blacklist (`20047:2010`/`2011`).
+struct BlockedUserRecord: Codable, Equatable, Identifiable, Sendable {
+    var id: Int64 { uid }
+    let uid: Int64
+    var nickname: String
+    var blockedAt: Date
+
+    init(uid: Int64, nickname: String = "", blockedAt: Date = Date()) {
+        self.uid = uid
+        self.nickname = nickname
+        self.blockedAt = blockedAt
+    }
+}
+
 /// Persists Demo login inputs, account metadata, local KataGo config, and desktop board preferences
 /// locally with owner-only (`0600`) file permissions.
 struct SavedDemoCredentials: Codable, Equatable {
@@ -143,11 +281,24 @@ struct SavedDemoCredentials: Codable, Equatable {
     var gameStartSoundEnabled: Bool = true
     var turnChimeEnabled: Bool = true
     var byoyomiTickEnabled: Bool = true
+    var voiceCountdownEnabled: Bool = false
+
+    // Gameplay Automation & Desktop Alerts
+    var autoSaveFinishedGames: Bool = true
+    var autoQueueFinishedGameReview: Bool = false
+    var autoRejoinOnReconnect: Bool = true
+    var desktopNotificationsEnabled: Bool = true
+
+    // Local Blacklist Mirror (synced with server 20047:2010/2011)
+    var blockedUsers: [BlockedUserRecord] = []
 
     // Software Update Preferences
     var autoCheckUpdatesOnLaunch: Bool = true
     var skippedUpdateVersion: String = ""
     var lastUpdateCheckTimestamp: Double = 0
+
+    // Friend / Lobby Player Invite Preset
+    var savedInviteRulePreset: SavedInviteRulePreset? = nil
 
     private enum LegacyCodingKeys: String, CodingKey {
         case autoAnalyzeEveryMove
@@ -208,9 +359,16 @@ struct SavedDemoCredentials: Codable, Equatable {
         gameStartSoundEnabled = try c.decodeIfPresent(Bool.self, forKey: .gameStartSoundEnabled) ?? true
         turnChimeEnabled = try c.decodeIfPresent(Bool.self, forKey: .turnChimeEnabled) ?? true
         byoyomiTickEnabled = try c.decodeIfPresent(Bool.self, forKey: .byoyomiTickEnabled) ?? true
+        voiceCountdownEnabled = try c.decodeIfPresent(Bool.self, forKey: .voiceCountdownEnabled) ?? false
+        autoSaveFinishedGames = try c.decodeIfPresent(Bool.self, forKey: .autoSaveFinishedGames) ?? true
+        autoQueueFinishedGameReview = try c.decodeIfPresent(Bool.self, forKey: .autoQueueFinishedGameReview) ?? false
+        autoRejoinOnReconnect = try c.decodeIfPresent(Bool.self, forKey: .autoRejoinOnReconnect) ?? true
+        desktopNotificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .desktopNotificationsEnabled) ?? true
+        blockedUsers = try c.decodeIfPresent([BlockedUserRecord].self, forKey: .blockedUsers) ?? []
         autoCheckUpdatesOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdatesOnLaunch) ?? true
         skippedUpdateVersion = try c.decodeIfPresent(String.self, forKey: .skippedUpdateVersion) ?? ""
         lastUpdateCheckTimestamp = try c.decodeIfPresent(Double.self, forKey: .lastUpdateCheckTimestamp) ?? 0
+        savedInviteRulePreset = try c.decodeIfPresent(SavedInviteRulePreset.self, forKey: .savedInviteRulePreset)
     }
 
     mutating func scrubLoginCredentials() {

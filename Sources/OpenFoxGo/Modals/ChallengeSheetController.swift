@@ -23,7 +23,13 @@ final class ChallengeSheetController: NSViewController {
 
     // Friend controls
     private let targetUIDField = UIFactory.textField(placeholder: "输入对手野狐 UID")
+    private let friendPlayingTypePopup = NSPopUpButton()
     private let friendBoardPopup = NSPopUpButton()
+    private let friendRulePopup = NSPopUpButton()
+    private let friendColorPopup = NSPopUpButton()
+    private let friendMainTimePopup = NSPopUpButton()
+    private let friendByoyomiPopup = NSPopUpButton()
+    private let inviteStatusLabel = UIFactory.label("", size: 11, color: StudioTheme.amber, lines: 2)
     private let cancelInviteBtn = UIFactory.button(title: "取消当前约战", destructive: true, controlSize: .small)
     private let roomCodeField = UIFactory.textField(placeholder: "输入 6 位邀请码或挑战房 ID")
     private let lookupResultLabel = UIFactory.label("", size: 11, color: StudioTheme.secondaryText, lines: 2)
@@ -49,7 +55,7 @@ final class ChallengeSheetController: NSViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func loadView() {
-        view = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 390))
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 430))
         setupUI()
         bindStore()
         renderState()
@@ -118,27 +124,69 @@ final class ChallengeSheetController: NSViewController {
     }
 
     private func buildFriendPane() {
-        friendBoardPopup.addItems(withTitles: ["19 路 · 10分钟", "13 路 · 5分钟", "9 路 · 5分钟"])
+        let preset = store.play.savedInviteRulePreset
+        friendPlayingTypePopup.addItems(withTitles: ["友谊赛（不计升降）", "段位升降级"])
+        friendPlayingTypePopup.selectItem(at: preset.playingType == 1 ? 1 : 0)
+
+        friendBoardPopup.addItems(withTitles: ["19 路", "13 路", "9 路"])
+        if let bIdx = SavedInviteRulePreset.allowedBoardSizes.firstIndex(of: preset.boardSize) {
+            friendBoardPopup.selectItem(at: bIdx)
+        }
+
+        friendRulePopup.addItems(withTitles: ["中国规则", "日韩规则"])
+        friendRulePopup.selectItem(at: preset.chessRule == 2 ? 1 : 0)
+
+        friendColorPopup.addItems(withTitles: ["猜先", "我执黑", "我执白"])
+        friendColorPopup.selectItem(at: max(0, min(2, preset.colorPreference.rawValue)))
+
+        for mins in SavedInviteRulePreset.allowedMainMinutes {
+            friendMainTimePopup.addItem(withTitle: "局时 \(mins) 分")
+        }
+        if let mIdx = SavedInviteRulePreset.allowedMainMinutes.firstIndex(of: preset.mainMinutes) {
+            friendMainTimePopup.selectItem(at: mIdx)
+        } else {
+            friendMainTimePopup.selectItem(at: 2)
+        }
+
+        friendByoyomiPopup.addItems(withTitles: ["读秒 30秒×3次", "读秒 20秒×3次", "读秒 60秒×3次", "读秒 30秒×5次"])
+        switch (preset.byoyomiSeconds, preset.byoyomiPeriods) {
+        case (20, 3): friendByoyomiPopup.selectItem(at: 1)
+        case (60, 3): friendByoyomiPopup.selectItem(at: 2)
+        case (30, 5): friendByoyomiPopup.selectItem(at: 3)
+        default: friendByoyomiPopup.selectItem(at: 0)
+        }
+
+        for p in [friendPlayingTypePopup, friendBoardPopup, friendRulePopup, friendColorPopup, friendMainTimePopup, friendByoyomiPopup] {
+            p.controlSize = .small
+        }
+
+        let ruleRow1 = UIFactory.hStack(spacing: 6, views: [friendPlayingTypePopup, friendBoardPopup, friendRulePopup])
+        let ruleRow2 = UIFactory.hStack(spacing: 6, views: [friendColorPopup, friendMainTimePopup, friendByoyomiPopup])
+
         let inviteBtn = UIFactory.button(title: "发送约战邀请", symbol: "paperplane.fill", prominent: true, target: self, action: #selector(sendInvite))
         cancelInviteBtn.target = self
         cancelInviteBtn.action = #selector(cancelInvite)
-        let inviteRow = UIFactory.hStack(spacing: 8, views: [inviteBtn, cancelInviteBtn])
+        let inviteRow = UIFactory.hStack(spacing: 8, views: [inviteBtn, cancelInviteBtn, UIFactory.spacer()])
+        inviteStatusLabel.isHidden = true
 
         let lookupBtn = UIFactory.button(title: "查邀请码", controlSize: .small, target: self, action: #selector(lookupCode))
+        let joinCodeBtn = UIFactory.button(title: "一键加入约战", symbol: "bolt.fill", prominent: true, controlSize: .small, target: self, action: #selector(joinInviteCode))
         let challengeRoomBtn = UIFactory.button(title: "查挑战房", controlSize: .small, target: self, action: #selector(lookupChallengeRoom))
-        let codeRow = UIFactory.hStack(spacing: 6, views: [roomCodeField, lookupBtn, challengeRoomBtn])
+        let codeRow = UIFactory.hStack(spacing: 6, views: [roomCodeField, lookupBtn, joinCodeBtn, challengeRoomBtn])
 
-        let stack = UIFactory.vStack(spacing: 10, alignment: .leading, views: [
-            UIFactory.label("指定对手 UID 约战", size: 11, color: StudioTheme.secondaryText),
+        let stack = UIFactory.vStack(spacing: 9, alignment: .leading, views: [
+            UIFactory.label("指定对手 UID 约战（也可直接在大厅在线棋友列表中点击「约战」）", size: 11, color: StudioTheme.secondaryText),
             targetUIDField,
-            friendBoardPopup,
+            ruleRow1,
+            ruleRow2,
             inviteRow,
+            inviteStatusLabel,
             UIFactory.divider(),
             UIFactory.label("邀请码 / 挑战房查询", size: 11, color: StudioTheme.secondaryText),
             codeRow,
             lookupResultLabel,
         ])
-        for v in [targetUIDField, friendBoardPopup, inviteRow, codeRow, lookupResultLabel] {
+        for v in [targetUIDField, ruleRow1, ruleRow2, inviteRow, inviteStatusLabel, codeRow, lookupResultLabel] {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         friendPane.addAutoLayoutSubview(stack)
@@ -180,7 +228,15 @@ final class ChallengeSheetController: NSViewController {
     }
 
     private func renderState() {
-        cancelInviteBtn.isHidden = store.play.activeInviteSessionID == nil
+        if let outgoing = store.play.outgoingInvite {
+            cancelInviteBtn.isHidden = false
+            let codeTag = outgoing.roomCode.isEmpty ? "" : " · 邀请码 \(outgoing.roomCode)"
+            inviteStatusLabel.stringValue = "等待 \(outgoing.targetName) 应答（剩余 \(outgoing.remainingSeconds)s）· \(outgoing.rule.summaryText)\(codeTag)"
+            inviteStatusLabel.isHidden = false
+        } else {
+            cancelInviteBtn.isHidden = true
+            inviteStatusLabel.isHidden = true
+        }
         lookupResultLabel.stringValue = store.play.inviteLookupSummary
 
         arenaNotifyCheck.state = store.play.challengeAllowNotify ? .on : .off
@@ -231,15 +287,28 @@ final class ChallengeSheetController: NSViewController {
     }
 
     @objc private func sendInvite() {
-        guard let uid = Int64(targetUIDField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+        guard let uid = Int64(targetUIDField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)), uid > 0 else {
             store.context.showToast("请输入有效的对手数字 UID", isError: true)
             return
         }
-        let bSizes: [Int32] = [19, 13, 9]
-        let mins: [Int32] = [10, 5, 5]
-        let idx = max(0, min(2, friendBoardPopup.indexOfSelectedItem))
+        var preset = store.play.savedInviteRulePreset
+        preset.playingType = (friendPlayingTypePopup.indexOfSelectedItem == 1) ? 1 : 2
+        let bIdx = max(0, min(SavedInviteRulePreset.allowedBoardSizes.count - 1, friendBoardPopup.indexOfSelectedItem))
+        preset.boardSize = SavedInviteRulePreset.allowedBoardSizes[bIdx]
+        preset.chessRule = (friendRulePopup.indexOfSelectedItem == 1) ? 2 : 1
+        preset.colorPreference = InviteColorPreference(rawValue: friendColorPopup.indexOfSelectedItem) ?? .guess
+        let mIdx = max(0, min(SavedInviteRulePreset.allowedMainMinutes.count - 1, friendMainTimePopup.indexOfSelectedItem))
+        preset.mainMinutes = SavedInviteRulePreset.allowedMainMinutes[mIdx]
+        let byoChoices: [(Int32, Int32)] = [(30, 3), (20, 3), (60, 3), (30, 5)]
+        let byoIdx = max(0, min(byoChoices.count - 1, friendByoyomiPopup.indexOfSelectedItem))
+        preset.byoyomiSeconds = byoChoices[byoIdx].0
+        preset.byoyomiPeriods = byoChoices[byoIdx].1
+
+        let knownLobbyUser = store.community.lobbyOnlineUsers.first(where: { $0.uid == uid })
+        let target: InviteTargetPlayer = knownLobbyUser.map { InviteTargetPlayer(lobbyUser: $0) }
+            ?? InviteTargetPlayer(uid: uid, displayName: "棋友 \(uid)")
         Task {
-            await store.play.inviteFriend(targetUID: uid, boardSize: bSizes[idx], mainMinutes: mins[idx])
+            _ = await store.play.invitePlayer(target: target, preset: preset)
         }
     }
 
@@ -251,6 +320,12 @@ final class ChallengeSheetController: NSViewController {
         let code = roomCodeField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !code.isEmpty else { return }
         Task { await store.play.lookupInviteRoomCode(code) }
+    }
+
+    @objc private func joinInviteCode() {
+        let code = roomCodeField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty else { return }
+        Task { await store.play.joinInviteRoomCode(code) }
     }
 
     @objc private func lookupChallengeRoom() {
