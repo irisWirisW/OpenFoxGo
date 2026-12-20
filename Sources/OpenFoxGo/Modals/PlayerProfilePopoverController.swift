@@ -13,16 +13,19 @@ final class PlayerProfilePopoverController: NSViewController {
     private let opponentUID: Int64
     private let isBlackSeat: Bool
     private let onOpenArchiveGame: ((ChessBookSummary) -> Void)?
+    private let onInvitePlayer: ((InviteTargetPlayer) -> Void)?
 
     private let headerNameLabel = UIFactory.label("", size: 15, weight: .bold)
     private let headerSubLabel = UIFactory.label("", size: 11, color: StudioTheme.secondaryText, monospacedDigits: true)
     private let statusPill = PillBadge(text: "加载中…", color: StudioTheme.indigo)
+    private let inviteBtn = UIFactory.button(title: "约战", symbol: "flag.2.crossed", prominent: true, controlSize: .small, tint: StudioTheme.indigo)
     private let followBtn = UIFactory.button(title: "关注", symbol: "person.badge.plus", controlSize: .small, tint: StudioTheme.jade)
     private let copyUIDBtn = UIFactory.button(title: "复制 UID", symbol: "doc.on.doc", controlSize: .small)
     private let spinner = NSProgressIndicator()
     private let contentStack = UIFactory.vStack(spacing: 10, alignment: .leading)
 
     private var recentGames: [ChessBookSummary] = []
+    private var loadedPanel: UserInfoPanelResponse?
 
     init(
         store: AppStore,
@@ -31,7 +34,8 @@ final class PlayerProfilePopoverController: NSViewController {
         fallbackRank: String,
         opponentUID: Int64,
         isBlackSeat: Bool,
-        onOpenArchiveGame: ((ChessBookSummary) -> Void)? = nil
+        onOpenArchiveGame: ((ChessBookSummary) -> Void)? = nil,
+        onInvitePlayer: ((InviteTargetPlayer) -> Void)? = nil
     ) {
         self.store = store
         self.targetUID = uid
@@ -40,6 +44,7 @@ final class PlayerProfilePopoverController: NSViewController {
         self.opponentUID = opponentUID
         self.isBlackSeat = isBlackSeat
         self.onOpenArchiveGame = onOpenArchiveGame
+        self.onInvitePlayer = onInvitePlayer
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -56,6 +61,11 @@ final class PlayerProfilePopoverController: NSViewController {
             fallbackRank.isEmpty ? nil : fallbackRank,
             targetUID > 0 ? "UID \(targetUID)" : nil
         ].compactMap { $0 }.joined(separator: " · ")
+
+        inviteBtn.target = self
+        inviteBtn.action = #selector(doInvitePlayer)
+        inviteBtn.isHidden = (targetUID <= 0 || targetUID == store.context.myUID || onInvitePlayer == nil)
+        refreshInviteButtonState(panelStatus: nil)
 
         followBtn.target = self
         followBtn.action = #selector(doToggleFollow)
@@ -74,7 +84,7 @@ final class PlayerProfilePopoverController: NSViewController {
             stoneDot, headerNameLabel, statusPill, UIFactory.spacer(), spinner
         ])
         let actionRow = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
-            headerSubLabel, UIFactory.spacer(), copyUIDBtn, followBtn
+            headerSubLabel, UIFactory.spacer(), copyUIDBtn, followBtn, inviteBtn
         ])
         let headerBox = UIFactory.vStack(spacing: 5, alignment: .leading, views: [titleRow, actionRow])
         titleRow.widthAnchor.constraint(equalTo: headerBox.widthAnchor).isActive = true
@@ -125,8 +135,10 @@ final class PlayerProfilePopoverController: NSViewController {
         spinner.stopAnimation(nil)
         spinner.isHidden = true
         recentGames = bundle.recentGames
+        loadedPanel = bundle.panel
 
         if let panel = bundle.panel {
+            refreshInviteButtonState(panelStatus: panel.userStatus)
             let displayName = panel.username.isEmpty ? bundle.fallbackName : panel.username
             if !panel.englishName.isEmpty && panel.englishName != displayName {
                 headerNameLabel.stringValue = "\(displayName) (\(panel.englishName))"
@@ -181,6 +193,26 @@ final class PlayerProfilePopoverController: NSViewController {
             let errLabel = UIFactory.label("无法拉取详细资料：\(err)", size: 11, color: StudioTheme.secondaryText)
             errLabel.maximumNumberOfLines = 0
             contentStack.addArrangedSubview(errLabel)
+        }
+
+        // Section 1.5: Recent 20-game performance & Black/White winrate dashboard
+        let perf = PlayerPerformanceStats.compute(
+            uid: bundle.uid,
+            panel: bundle.panel,
+            recentGames: bundle.recentGames,
+            maxGames: 20
+        )
+        let decidedCount = perf.wins + perf.losses
+        if decidedCount > 0 {
+            var perfRows: [(String, String)] = [
+                ("总胜率", String(format: "%d胜 %d负（%.1f%%）", perf.wins, perf.losses, perf.winRatePercent)),
+                ("黑白胜率", perf.blackWhiteSummary),
+                ("近期走势", perf.recentTrendString),
+            ]
+            if !perf.upDownCondition.isEmpty {
+                perfRows.insert(("升降进度", perf.upDownCondition), at: 0)
+            }
+            addSection(title: "近 \(decidedCount) 局战绩与胜率看板", rows: perfRows)
         }
 
         // Section 2: Head-to-head history
@@ -274,6 +306,52 @@ final class PlayerProfilePopoverController: NSViewController {
             self.updateFollowButton(isFollowing: nowFollowing)
             self.followBtn.isEnabled = true
         }
+    }
+
+    private func refreshInviteButtonState(panelStatus: Int32?) {
+        guard !inviteBtn.isHidden else { return }
+        let mappedStatus: LobbyPlayerStatus? = {
+            if let s = panelStatus {
+                switch s {
+                case 2: return .playing
+                case 3: return .watching
+                case 1: return .idle
+                case 0: return .matchOfflining
+                default: return nil
+                }
+            }
+            return store.community.lobbyOnlineUsers.first(where: { $0.uid == targetUID })?.status
+        }()
+        let eligibility = store.play.inviteEligibility(for: targetUID, status: mappedStatus)
+        inviteBtn.isEnabled = eligibility.isEligible
+        inviteBtn.toolTip = eligibility.disabledReason ?? "向该棋友发送对弈邀请…"
+    }
+
+    @objc private func doInvitePlayer() {
+        let panel = loadedPanel
+        let name = (panel?.username.isEmpty == false ? panel?.username : nil) ?? fallbackName
+        let rank = (panel?.grade ?? 0) != 0 ? (panel?.rankDisplay ?? fallbackRank) : fallbackRank
+        let grade = Int32(panel?.grade ?? 0)
+        let mappedStatus: LobbyPlayerStatus? = {
+            if let s = panel?.userStatus {
+                switch s {
+                case 2: return .playing
+                case 3: return .watching
+                case 1: return .idle
+                case 0: return .matchOfflining
+                default: return nil
+                }
+            }
+            return store.community.lobbyOnlineUsers.first(where: { $0.uid == targetUID })?.status
+        }()
+        let target = InviteTargetPlayer(
+            uid: targetUID,
+            displayName: name,
+            rankDisplay: rank,
+            grade: grade,
+            status: mappedStatus
+        )
+        onInvitePlayer?(target)
     }
 
     @objc private func doCopyUID() {

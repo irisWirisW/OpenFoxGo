@@ -23,6 +23,18 @@ final class CommunityStore {
     var selectedChatPeer: FollowPlayerInfo?
     var privateMessages: [Int64: [PrivateChatMessage]] = [:]
     var privateUnreadCounts: [Int64: Int32] = [:]
+    var totalUnreadPrivateCount: Int { Int(privateUnreadCounts.values.reduce(0, +)) }
+    var blockedUsers: [BlockedUserRecord] {
+        get { context.savedCredentials.blockedUsers }
+        set {
+            context.savedCredentials.blockedUsers = newValue
+            context.savePreferences(context.savedCredentials)
+        }
+    }
+
+    func isBlocked(uid: Int64) -> Bool {
+        blockedUsers.contains(where: { $0.uid == uid })
+    }
 
     // MARK: - Lobby Online Users (`SVR_TYPE_LOBBY_USER_LIST_SVR = 20046`)
     var lobbyOnlineUsers: [LobbyPlayerEntry] = []
@@ -145,7 +157,18 @@ final class CommunityStore {
             if selectedChatPeer?.uid != peerID && msg.senderUID != context.myUID {
                 privateUnreadCounts[peerID, default: 0] += 1
             }
-            context.showToast("收到来自 \(peerID) 的私信")
+            let senderName = mergedChatPeers.first(where: { $0.uid == peerID })?.nickname ?? "棋友 \(peerID)"
+            context.showToast("收到来自 \(senderName) 的私信")
+            if msg.senderUID != context.myUID {
+                context.notifications.deliver(
+                    kind: .privateMessage,
+                    title: "私信 · \(senderName)",
+                    body: msg.content,
+                    identifier: "pm.\(peerID)",
+                    userInfo: ["uid": "\(peerID)"]
+                )
+            }
+            context.onRefreshDockBadge?()
             context.notify(.community)
         default:
             break
@@ -343,22 +366,83 @@ final class CommunityStore {
                 guard generation == sessionGeneration else { return }
                 if code == 0 {
                     inspectedIsBlacklisted = false
+                    var list = blockedUsers
+                    list.removeAll { $0.uid == targetUID }
+                    blockedUsers = list
                     context.showToast("已将 UID \(targetUID) 移出黑名单")
                 } else {
-                    context.showToast("移出黑名单失败 (code=\(code))", isError: true)
+                    context.showToast("移出黑名单失败：\(FoxRoomErrorFormatter.describe(code, domain: .friendsAndClub))", isError: true)
                 }
             } else {
                 let code = try await context.sdk.social.addBlacklist(uid: context.myUID, targetUID: targetUID)
                 guard generation == sessionGeneration else { return }
                 if code == 0 {
                     inspectedIsBlacklisted = true
+                    var list = blockedUsers
+                    if !list.contains(where: { $0.uid == targetUID }) {
+                        let nick = inspectedProfile?.uid == targetUID ? (inspectedProfile?.nickname ?? "") : (lobbyOnlineUsers.first(where: { $0.uid == targetUID })?.displayName ?? "")
+                        list.insert(BlockedUserRecord(uid: targetUID, nickname: nick), at: 0)
+                        blockedUsers = list
+                    }
                     context.showToast("已将 UID \(targetUID) 加入黑名单")
                 } else {
-                    context.showToast("拉黑失败 (code=\(code))", isError: true)
+                    context.showToast("拉黑失败：\(FoxRoomErrorFormatter.describe(code, domain: .friendsAndClub))", isError: true)
                 }
             }
         } catch {
             context.showToast("黑名单操作失败：\(error.localizedDescription)", isError: true)
+        }
+        context.notify(.community)
+    }
+
+    func blockUser(uid targetUID: Int64, nickname: String = "") async {
+        let generation = sessionGeneration
+        guard context.isConnectedFGW, context.myUID > 0, targetUID > 0 else {
+            context.showToast("请先登录野狐账号", isError: true)
+            return
+        }
+        do {
+            let code = try await context.sdk.social.addBlacklist(uid: context.myUID, targetUID: targetUID)
+            guard generation == sessionGeneration else { return }
+            if code == 0 {
+                if inspectedProfile?.uid == targetUID { inspectedIsBlacklisted = true }
+                var list = blockedUsers
+                list.removeAll { $0.uid == targetUID }
+                let resolvedNick = nickname.isEmpty
+                    ? (lobbyOnlineUsers.first(where: { $0.uid == targetUID })?.displayName ?? "")
+                    : nickname
+                list.insert(BlockedUserRecord(uid: targetUID, nickname: resolvedNick), at: 0)
+                blockedUsers = list
+                context.showToast("已将 \(resolvedNick.isEmpty ? "UID \(targetUID)" : resolvedNick) 加入黑名单")
+            } else {
+                context.showToast("拉黑失败：\(FoxRoomErrorFormatter.describe(code, domain: .friendsAndClub))", isError: true)
+            }
+        } catch {
+            context.showToast("黑名单操作失败：\(error.localizedDescription)", isError: true)
+        }
+        context.notify(.community)
+    }
+
+    func unblockUser(uid targetUID: Int64) async {
+        let generation = sessionGeneration
+        guard context.isConnectedFGW, context.myUID > 0, targetUID > 0 else {
+            context.showToast("请先登录野狐账号", isError: true)
+            return
+        }
+        do {
+            let code = try await context.sdk.social.removeBlacklist(uid: context.myUID, targetUID: targetUID)
+            guard generation == sessionGeneration else { return }
+            if code == 0 {
+                if inspectedProfile?.uid == targetUID { inspectedIsBlacklisted = false }
+                var list = blockedUsers
+                list.removeAll { $0.uid == targetUID }
+                blockedUsers = list
+                context.showToast("已将 UID \(targetUID) 移出黑名单")
+            } else {
+                context.showToast("移出黑名单失败：\(FoxRoomErrorFormatter.describe(code, domain: .friendsAndClub))", isError: true)
+            }
+        } catch {
+            context.showToast("移出黑名单失败：\(error.localizedDescription)", isError: true)
         }
         context.notify(.community)
     }
@@ -378,7 +462,7 @@ final class CommunityStore {
                 }
                 context.showToast("已删除与 UID \(targetUID) 的私聊会话")
             } else {
-                context.showToast("删除会话失败 (code=\(code))", isError: true)
+                context.showToast("删除会话失败：\(FoxRoomErrorFormatter.describe(code, domain: .privateChat))", isError: true)
             }
         } catch {
             context.showToast("删除会话失败：\(error.localizedDescription)", isError: true)
@@ -393,7 +477,7 @@ final class CommunityStore {
         }
         do {
             let code = try await context.sdk.social.addFollow(uid: context.myUID, targetUID: targetUID)
-            context.showToast(code == 0 ? "已关注棋友 \(targetUID)" : "关注返回码 \(code)", isError: code != 0)
+            context.showToast(code == 0 ? "已关注棋友 \(targetUID)" : "关注失败：\(FoxRoomErrorFormatter.describe(code, domain: .friendsAndClub))", isError: code != 0)
             await refreshFollowList()
         } catch {
             context.showToast("关注失败：\(error.localizedDescription)", isError: true)
@@ -405,6 +489,7 @@ final class CommunityStore {
         let generation = sessionGeneration
         selectedChatPeer = peer
         privateUnreadCounts[peer.uid] = 0
+        context.onRefreshDockBadge?()
         context.notify(.community)
         let history = try? await context.sdk.social.fetchPrivateChatHistory(targetUID: peer.uid, limit: 40)
         guard generation == sessionGeneration, selectedChatPeer?.uid == peer.uid, context.isConnectedFGW else { return }
@@ -434,7 +519,7 @@ final class CommunityStore {
                 privateMessages[targetUID, default: []].append(msg)
                 context.notify(.community)
             } else {
-                context.showToast(resp.errDesc.isEmpty ? "发送失败 (code=\(resp.errCode))" : resp.errDesc, isError: true)
+                context.showToast(resp.errDesc.isEmpty ? "私信发送失败：\(FoxRoomErrorFormatter.describe(resp.errCode, domain: .privateChat))" : resp.errDesc, isError: true)
             }
         } catch {
             context.showToast("私信发送失败：\(error.localizedDescription)", isError: true)
@@ -495,7 +580,7 @@ final class CommunityStore {
                 }
                 context.showToast(resp.isSubscribed ? "已预约开播提醒：\(item.title)" : "已取消开播提醒：\(item.title)")
             } else {
-                context.showToast("预约操作失败 (code=\(resp.result))", isError: true)
+                context.showToast("预约操作失败：\(FoxRoomErrorFormatter.describe(resp.result))", isError: true)
             }
         } catch {
             context.showToast("预约直播失败：\(error.localizedDescription)", isError: true)
@@ -587,7 +672,7 @@ final class CommunityStore {
         async let gamesResult: [ChessBookSummary] = {
             (try? await context.sdk.httpClient.fetchChessBookList(
                 category: .playerGames,
-                count: 8,
+                count: 20,
                 srcUID: context.myUID,
                 dstUID: uid,
                 token: context.myToken

@@ -15,6 +15,10 @@ final class AccountSheetController: NSViewController {
     private let coinTile = MetricCardView(title: "狐币", value: "—", accent: StudioTheme.amber)
     private let qiliTile = MetricCardView(title: "棋力值", value: "—", accent: StudioTheme.indigo)
     private let vipTile = MetricCardView(title: "会员权益", value: "—", accent: StudioTheme.jade)
+    private let perfCard = CardView()
+    private let perfRankProgressLabel = UIFactory.label("", size: 11.5, weight: .semibold, color: StudioTheme.jade)
+    private let perfSummaryLabel = UIFactory.label("", size: 11, color: StudioTheme.primaryText, monospacedDigits: true)
+    private let perfTrendLabel = UIFactory.label("", size: 11, color: StudioTheme.secondaryText, monospacedDigits: true)
 
     private enum TaskTab: Int {
         case daily = 0
@@ -79,6 +83,15 @@ final class AccountSheetController: NSViewController {
         let metricsRow = UIFactory.hStack(spacing: 8, views: [coinTile, qiliTile, vipTile])
         metricsRow.distribution = .fillEqually
 
+        perfCard.cornerRadius = 8
+        let perfStack = UIFactory.vStack(spacing: 4, alignment: .leading, views: [
+            perfRankProgressLabel,
+            perfSummaryLabel,
+            perfTrendLabel,
+        ])
+        perfCard.addAutoLayoutSubview(perfStack)
+        perfStack.pinEdges(to: perfCard, insets: .init(top: 8, left: 10, bottom: 8, right: 10))
+
         let saveSigBtn = UIFactory.button(title: "保存签名", controlSize: .small, target: self, action: #selector(saveSignature))
         let checkInBtn = UIFactory.button(title: "每日签到", symbol: "calendar.badge.checkmark", controlSize: .small, tint: StudioTheme.jade, target: self, action: #selector(doCheckIn))
         let sigRow = UIFactory.hStack(spacing: 8, views: [signatureField, saveSigBtn, checkInBtn])
@@ -141,6 +154,7 @@ final class AccountSheetController: NSViewController {
             topRow,
             metaLabel,
             metricsRow,
+            perfCard,
             sigRow,
             nickRow,
             UIFactory.divider(),
@@ -149,7 +163,7 @@ final class AccountSheetController: NSViewController {
             noticesHeader,
             noticesScroll,
         ])
-        for v in [topRow, metricsRow, sigRow, nickRow, tasksHeader, tasksScroll, noticesHeader, noticesScroll] {
+        for v in [topRow, metricsRow, perfCard, sigRow, nickRow, tasksHeader, tasksScroll, noticesHeader, noticesScroll] {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
 
@@ -272,6 +286,21 @@ final class AccountSheetController: NSViewController {
             vipTile.setValue("会员至 \(panel.memberEndDate)")
         } else {
             vipTile.setValue("普通棋友")
+        }
+
+        let perf = PlayerPerformanceStats.compute(
+            uid: store.context.myUID,
+            panel: store.context.myUserPanel,
+            recentGames: store.account.myRecentGames,
+            maxGames: 20
+        )
+        perfRankProgressLabel.stringValue = "段位进度：\(perf.upDownCondition.isEmpty ? "暂无升降级条件" : perf.upDownCondition)"
+        if perf.wins + perf.losses > 0 {
+            perfSummaryLabel.stringValue = "\(perf.overallSummary) · \(perf.blackWhiteSummary)"
+            perfTrendLabel.stringValue = "走势（新→旧）：\(perf.recentTrendString)"
+        } else {
+            perfSummaryLabel.stringValue = perf.lastPerf.isEmpty ? "近 20 局战绩：加载中或暂无对局记录" : "近期战绩：\(perf.lastPerf)"
+            perfTrendLabel.stringValue = ""
         }
 
         rebuildTaskRows()

@@ -15,19 +15,25 @@ final class LobbyViewController: NSViewController {
     private let store: AppStore
     private let onOpenLogin: () -> Void
     private let onOpenChallengeSheet: () -> Void
+    private let onOpenInvitePlayerSheet: (InviteTargetPlayer) -> Void
+    private let onOpenCounterRuleSheet: (GameRuleConfirmNotify) -> Void
     private var cancellables = Set<AnyCancellable>()
+    private var lastRenderedInviteTargetUID: Int64?
+    private var lastRenderedInviteBlocked: Bool = false
 
-    // MARK: - Inline Match / Reconnect Prompt Banner
+    // MARK: - Inline Match / Invite / Reconnect Prompt Banner
     private enum LobbyPromptKind {
         case activeGameLock
         case matchConfirm
         case ruleConfirm
         case autoInviteMakeRule
+        case outgoingInvite
     }
     private var activePromptKind: LobbyPromptKind?
     private let promptBanner = CardView()
     private let promptTitleLabel = UIFactory.label("", size: 13, weight: .semibold)
     private let promptDetailLabel = UIFactory.label("", size: 11.5, color: StudioTheme.secondaryText, lines: 2)
+    private let promptSecondaryBtn = UIFactory.button(title: "修改规则…", controlSize: .small)
     private let promptAcceptBtn = UIFactory.button(title: "接受", prominent: true, controlSize: .small)
     private let promptDeclineBtn = UIFactory.button(title: "拒绝", destructive: true, controlSize: .small)
 
@@ -57,6 +63,8 @@ final class LobbyViewController: NSViewController {
     private let usersHeaderLabel = UIFactory.label("大厅在线人员", size: 14, weight: .bold)
     private let usersCountPill = PillBadge(text: "未连接", color: StudioTheme.secondaryText)
     private let usersStatusSegment = NSSegmentedControl(labels: ["全部", "空闲", "对局中", "观战中"], trackingMode: .selectOne, target: nil, action: nil)
+    private let usersRankTierPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let usersOnlyFollowedCheck = NSButton(checkboxWithTitle: "仅关注", target: nil, action: nil)
     private let usersSearchField = NSSearchField()
     private let refreshUsersBtn = UIFactory.button(title: "", symbol: "arrow.clockwise", controlSize: .small)
     private let usersTable = NSTableView()
@@ -83,6 +91,8 @@ final class LobbyViewController: NSViewController {
     // Mode 1: Integrated Private Chat
     private let privateChatContainer = NSView()
     private let privatePeerPopup = NSPopUpButton()
+    private let privateInvitePeerBtn = UIFactory.button(title: "约战", symbol: "flag.2.crossed", controlSize: .mini, tint: StudioTheme.jade)
+    private let privateBlacklistBtn = UIFactory.button(title: "黑名单", symbol: "nosign", controlSize: .mini)
     private let privateRefreshPeersBtn = UIFactory.button(title: "", symbol: "arrow.clockwise", controlSize: .mini)
     private let privateDeletePeerBtn = UIFactory.button(title: "", symbol: "trash", destructive: true, controlSize: .mini)
     private let privateChatScrollView = NSScrollView()
@@ -97,11 +107,15 @@ final class LobbyViewController: NSViewController {
     init(
         store: AppStore,
         onOpenLogin: @escaping () -> Void,
-        onOpenChallengeSheet: @escaping () -> Void
+        onOpenChallengeSheet: @escaping () -> Void,
+        onOpenInvitePlayerSheet: @escaping (InviteTargetPlayer) -> Void = { _ in },
+        onOpenCounterRuleSheet: @escaping (GameRuleConfirmNotify) -> Void = { _ in }
     ) {
         self.store = store
         self.onOpenLogin = onOpenLogin
         self.onOpenChallengeSheet = onOpenChallengeSheet
+        self.onOpenInvitePlayerSheet = onOpenInvitePlayerSheet
+        self.onOpenCounterRuleSheet = onOpenCounterRuleSheet
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -198,14 +212,17 @@ final class LobbyViewController: NSViewController {
         promptBanner.borderColor = StudioTheme.amber.withAlphaComponent(0.38)
         promptBanner.isHidden = true
 
+        promptSecondaryBtn.target = self
+        promptSecondaryBtn.action = #selector(handlePromptSecondary)
+        promptSecondaryBtn.isHidden = true
         promptAcceptBtn.target = self
         promptAcceptBtn.action = #selector(handlePromptAccept)
         promptDeclineBtn.target = self
         promptDeclineBtn.action = #selector(handlePromptDecline)
 
         let textStack = UIFactory.vStack(spacing: 2, alignment: .leading, views: [promptTitleLabel, promptDetailLabel])
-        let row = UIFactory.hStack(spacing: 10, alignment: .centerY, views: [
-            textStack, UIFactory.spacer(), promptDeclineBtn, promptAcceptBtn,
+        let row = UIFactory.hStack(spacing: 8, alignment: .centerY, views: [
+            textStack, UIFactory.spacer(), promptSecondaryBtn, promptDeclineBtn, promptAcceptBtn,
         ])
         promptBanner.addAutoLayoutSubview(row)
         row.pinEdges(to: promptBanner, insets: .init(top: 9, left: 14, bottom: 9, right: 14))
@@ -394,6 +411,9 @@ final class LobbyViewController: NSViewController {
         usersTable.doubleAction = #selector(handleUsersTableDoubleClick)
 
         let menu = NSMenu()
+        let inviteItem = NSMenuItem(title: "向该棋友发送对弈邀请…", action: #selector(handleContextInviteUser), keyEquivalent: "")
+        inviteItem.target = self
+        menu.addItem(inviteItem)
         let profileItem = NSMenuItem(title: "查看棋手资料与近期战绩", action: #selector(handleContextInspectUser), keyEquivalent: "")
         profileItem.target = self
         menu.addItem(profileItem)
@@ -414,8 +434,27 @@ final class LobbyViewController: NSViewController {
 
         usersEmptyLabel.alignment = .center
 
+        usersRankTierPopup.controlSize = .small
+        usersRankTierPopup.font = .systemFont(ofSize: 11)
+        for tier in LobbyRankTierFilter.allCases {
+            usersRankTierPopup.addItem(withTitle: tier.displayName)
+        }
+        usersRankTierPopup.target = self
+        usersRankTierPopup.action = #selector(handleUsersFilterChanged)
+
+        usersOnlyFollowedCheck.controlSize = .small
+        usersOnlyFollowedCheck.font = .systemFont(ofSize: 11)
+        usersOnlyFollowedCheck.target = self
+        usersOnlyFollowedCheck.action = #selector(handleUsersFilterChanged)
+
+        let usersFilterRow = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
+            usersSearchField,
+            usersRankTierPopup,
+            usersOnlyFollowedCheck,
+        ])
+
         usersCard.addAutoLayoutSubview(headerRow)
-        usersCard.addAutoLayoutSubview(usersSearchField)
+        usersCard.addAutoLayoutSubview(usersFilterRow)
         usersCard.addAutoLayoutSubview(scroll)
         usersCard.addAutoLayoutSubview(usersEmptyLabel)
 
@@ -424,11 +463,11 @@ final class LobbyViewController: NSViewController {
             headerRow.leadingAnchor.constraint(equalTo: usersCard.leadingAnchor, constant: 12),
             headerRow.trailingAnchor.constraint(equalTo: usersCard.trailingAnchor, constant: -12),
 
-            usersSearchField.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 7),
-            usersSearchField.leadingAnchor.constraint(equalTo: usersCard.leadingAnchor, constant: 12),
-            usersSearchField.trailingAnchor.constraint(equalTo: usersCard.trailingAnchor, constant: -12),
+            usersFilterRow.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 7),
+            usersFilterRow.leadingAnchor.constraint(equalTo: usersCard.leadingAnchor, constant: 12),
+            usersFilterRow.trailingAnchor.constraint(equalTo: usersCard.trailingAnchor, constant: -12),
 
-            scroll.topAnchor.constraint(equalTo: usersSearchField.bottomAnchor, constant: 6),
+            scroll.topAnchor.constraint(equalTo: usersFilterRow.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: usersCard.leadingAnchor, constant: 6),
             scroll.trailingAnchor.constraint(equalTo: usersCard.trailingAnchor, constant: -6),
             scroll.bottomAnchor.constraint(equalTo: usersCard.bottomAnchor, constant: -8),
@@ -530,6 +569,14 @@ final class LobbyViewController: NSViewController {
         privatePeerPopup.target = self
         privatePeerPopup.action = #selector(handlePrivatePeerSelected)
 
+        privateInvitePeerBtn.target = self
+        privateInvitePeerBtn.action = #selector(handleInviteSelectedPrivatePeer)
+        privateInvitePeerBtn.toolTip = "向当前私聊对象发送对弈邀请"
+
+        privateBlacklistBtn.target = self
+        privateBlacklistBtn.action = #selector(handleOpenBlacklistSheet)
+        privateBlacklistBtn.toolTip = "查看与管理黑名单"
+
         privateRefreshPeersBtn.target = self
         privateRefreshPeersBtn.action = #selector(handleRefreshPrivatePeers)
         privateRefreshPeersBtn.toolTip = "刷新关注列表与最近私聊会话"
@@ -541,6 +588,8 @@ final class LobbyViewController: NSViewController {
         let peerBar = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
             UIFactory.label("对话:", size: 11, weight: .medium, color: StudioTheme.secondaryText),
             privatePeerPopup,
+            privateInvitePeerBtn,
+            privateBlacklistBtn,
             privateRefreshPeersBtn,
             privateDeletePeerBtn,
         ])
@@ -649,6 +698,16 @@ final class LobbyViewController: NSViewController {
                     self.renderChatArea()
                 case .accountInbox:
                     self.renderAnnouncementBanner()
+                case .liveGame:
+                    self.renderPromptBanner()
+                    self.renderQuickActionBar()
+                    let inviteUID = self.store.play.outgoingInvite?.targetUID
+                    let blocked = (self.store.play.playMode == .livePlaying && self.store.play.liveSnapshot?.isGameOver != true) || self.store.play.isAutoMatching
+                    if inviteUID != self.lastRenderedInviteTargetUID || blocked != self.lastRenderedInviteBlocked {
+                        self.lastRenderedInviteTargetUID = inviteUID
+                        self.lastRenderedInviteBlocked = blocked
+                        self.renderOnlineUsers()
+                    }
                 default:
                     self.renderAll()
                 }
@@ -666,6 +725,12 @@ final class LobbyViewController: NSViewController {
     }
 
     private func renderPromptBanner() {
+        promptSecondaryBtn.isHidden = true
+        promptAcceptBtn.isHidden = false
+        promptDeclineBtn.isHidden = false
+        promptBanner.fillColor = StudioTheme.amber.withAlphaComponent(0.11)
+        promptBanner.borderColor = StudioTheme.amber.withAlphaComponent(0.38)
+
         if let lockRoom = store.play.pendingActiveGameLock, store.play.playMode != .livePlaying {
             activePromptKind = .activeGameLock
             promptTitleLabel.stringValue = "检测到未完成的在线对局（房间 #\(lockRoom.roomID)）"
@@ -683,9 +748,13 @@ final class LobbyViewController: NSViewController {
             promptBanner.isHidden = false
         } else if let rc = store.play.pendingRuleConfirm {
             activePromptKind = .ruleConfirm
-            let sz = rc.rule?.boardSize ?? 19
-            promptTitleLabel.stringValue = "收到约战规则确认（会话 #\(rc.sessionID)）"
-            promptDetailLabel.stringValue = "\(sz) 路对局 · 确认规则后将自动进入在线对局房间。"
+            let info = store.play.formatRuleConfirmSummary(rc)
+            promptBanner.fillColor = StudioTheme.indigo.withAlphaComponent(0.10)
+            promptBanner.borderColor = StudioTheme.indigo.withAlphaComponent(0.38)
+            promptTitleLabel.stringValue = info.title
+            promptDetailLabel.stringValue = info.detail
+            promptSecondaryBtn.title = "修改规则…"
+            promptSecondaryBtn.isHidden = !info.canChangeRule
             promptAcceptBtn.title = "接受并进房"
             promptDeclineBtn.title = "婉拒"
             promptBanner.isHidden = false
@@ -696,6 +765,19 @@ final class LobbyViewController: NSViewController {
             promptDetailLabel.stringValue = "请确认标准 19 路对局规则以立即进入对局房间。"
             promptAcceptBtn.title = "确认开局"
             promptDeclineBtn.title = "取消"
+            promptBanner.isHidden = false
+        } else if let outgoing = store.play.outgoingInvite {
+            activePromptKind = .outgoingInvite
+            let rankSuffix = outgoing.targetRank.isEmpty ? "" : "（\(outgoing.targetRank)）"
+            promptBanner.fillColor = StudioTheme.jade.withAlphaComponent(0.09)
+            promptBanner.borderColor = StudioTheme.jade.withAlphaComponent(0.34)
+            promptTitleLabel.stringValue = "正在等待 \(outgoing.targetName)\(rankSuffix) 应答约战 · 剩余 \(outgoing.remainingSeconds)s"
+            let codePart = outgoing.roomCode.isEmpty ? "" : " · 邀请码 \(outgoing.roomCode)"
+            promptDetailLabel.stringValue = "\(outgoing.rule.summaryText)\(codePart)"
+            promptSecondaryBtn.title = "复制邀请码"
+            promptSecondaryBtn.isHidden = outgoing.roomCode.isEmpty
+            promptAcceptBtn.isHidden = true
+            promptDeclineBtn.title = "取消邀请"
             promptBanner.isHidden = false
         } else {
             activePromptKind = nil
@@ -784,24 +866,20 @@ final class LobbyViewController: NSViewController {
     }
 
     private func renderOnlineUsers() {
-        let query = usersSearchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = usersSearchField.stringValue
         let statusIdx = usersStatusSegment.selectedSegment
+        let rankTier = LobbyRankTierFilter(rawValue: usersRankTierPopup.indexOfSelectedItem) ?? .all
+        let onlyFollowed = (usersOnlyFollowedCheck.state == .on)
+        let followedUIDs = Set(store.community.followList.map(\.uid))
 
-        filteredUsers = store.community.lobbyOnlineUsers.filter { user in
-            let matchesStatus: Bool = {
-                switch statusIdx {
-                case 1: return user.status == .idle
-                case 2: return user.status == .playing
-                case 3: return user.status == .watching
-                default: return true
-                }
-            }()
-            guard matchesStatus else { return false }
-            guard !query.isEmpty else { return true }
-            return user.displayName.lowercased().contains(query)
-                || String(user.uid).contains(query)
-                || user.rankDisplay.lowercased().contains(query)
-        }
+        filteredUsers = LobbyUserFilterEngine.filterAndSort(
+            users: store.community.lobbyOnlineUsers,
+            query: query,
+            statusIndex: statusIdx,
+            rankTier: rankTier,
+            onlyFollowed: onlyFollowed,
+            followedUIDs: followedUIDs
+        )
 
         usersTable.reloadData()
 
@@ -902,6 +980,8 @@ final class LobbyViewController: NSViewController {
             let canSendDM = connected && activePeer != nil
             privateChatInputField.isEnabled = canSendDM
             privateChatSendBtn.isEnabled = canSendDM
+            privateInvitePeerBtn.isEnabled = canSendDM
+            privateBlacklistBtn.isEnabled = connected
             privateDeletePeerBtn.isEnabled = canSendDM
             privateRefreshPeersBtn.isEnabled = connected
 
@@ -1037,6 +1117,12 @@ final class LobbyViewController: NSViewController {
         presentPlayerProfilePopover(for: user, anchorView: anchor)
     }
 
+    @objc private func handleContextInviteUser() {
+        let row = usersTable.clickedRow >= 0 ? usersTable.clickedRow : usersTable.selectedRow
+        guard row >= 0, row < filteredUsers.count else { return }
+        startInviteFromLobby(user: filteredUsers[row])
+    }
+
     @objc private func handleContextInspectUser() {
         let row = usersTable.clickedRow >= 0 ? usersTable.clickedRow : usersTable.selectedRow
         guard row >= 0, row < filteredUsers.count else { return }
@@ -1057,6 +1143,19 @@ final class LobbyViewController: NSViewController {
         let uid = filteredUsers[row].uid
         guard uid > 0 else { return }
         Task { await store.community.followPlayer(targetUID: uid) }
+    }
+
+    private func startInviteFromLobby(user: LobbyPlayerEntry) {
+        guard store.context.isConnectedFGW else {
+            onOpenLogin()
+            return
+        }
+        let eligibility = store.play.inviteEligibility(for: user.uid, status: user.status)
+        if case .disabled(let reason) = eligibility {
+            store.context.showToast(reason, isError: true)
+            return
+        }
+        onOpenInvitePlayerSheet(InviteTargetPlayer(lobbyUser: user))
     }
 
     private func startPrivateChatFromLobby(user: LobbyPlayerEntry) {
@@ -1087,6 +1186,15 @@ final class LobbyViewController: NSViewController {
                 pop?.performClose(nil)
                 guard let self else { return }
                 Task { await self.store.archive.openChessBook(summary) }
+            },
+            onInvitePlayer: { [weak self, weak pop] target in
+                pop?.performClose(nil)
+                guard let self else { return }
+                if !self.store.context.isConnectedFGW {
+                    self.onOpenLogin()
+                    return
+                }
+                self.onOpenInvitePlayerSheet(target)
             }
         )
         pop.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .minX)
@@ -1132,6 +1240,30 @@ final class LobbyViewController: NSViewController {
         Task { await store.community.openPrivateChat(with: peer) }
     }
 
+    @objc private func handleInviteSelectedPrivatePeer() {
+        guard store.context.isConnectedFGW else {
+            onOpenLogin()
+            return
+        }
+        guard let peer = store.community.selectedChatPeer, peer.uid > 0 else {
+            store.context.showToast("请先选择一位私聊棋友", isError: true)
+            return
+        }
+        let target = InviteTargetPlayer(
+            uid: peer.uid,
+            displayName: peer.displayName,
+            rankDisplay: peer.rankDisplay,
+            grade: peer.grade,
+            status: nil
+        )
+        onOpenInvitePlayerSheet(target)
+    }
+
+    @objc private func handleOpenBlacklistSheet() {
+        let vc = BlacklistSheetController(store: store)
+        presentAsSheet(vc)
+    }
+
     @objc private func handleRefreshPrivatePeers() {
         guard store.context.isConnectedFGW else {
             onOpenLogin()
@@ -1154,6 +1286,24 @@ final class LobbyViewController: NSViewController {
         Task { await store.community.sendPrivateMessage(to: peer.uid, content: text) }
     }
 
+    @objc private func handlePromptSecondary() {
+        guard let kind = activePromptKind else { return }
+        switch kind {
+        case .ruleConfirm:
+            if let rc = store.play.pendingRuleConfirm {
+                onOpenCounterRuleSheet(rc)
+            }
+        case .outgoingInvite:
+            if let code = store.play.outgoingInvite?.roomCode, !code.isEmpty {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(code, forType: .string)
+                store.context.showToast("已复制邀请码 \(code)")
+            }
+        default:
+            break
+        }
+    }
+
     @objc private func handlePromptAccept() {
         guard let kind = activePromptKind else { return }
         Task {
@@ -1166,6 +1316,8 @@ final class LobbyViewController: NSViewController {
                 await store.play.answerGameRuleConfirm(accept: true)
             case .autoInviteMakeRule:
                 await store.play.answerAutoInviteMakeRule(accept: true)
+            case .outgoingInvite:
+                break
             }
         }
     }
@@ -1182,6 +1334,8 @@ final class LobbyViewController: NSViewController {
                 await store.play.answerGameRuleConfirm(accept: false)
             case .autoInviteMakeRule:
                 await store.play.answerAutoInviteMakeRule(accept: false)
+            case .outgoingInvite:
+                await store.play.cancelActiveInvite()
             }
         }
     }
@@ -1304,7 +1458,14 @@ extension LobbyViewController: NSTableViewDataSource, NSTableViewDelegate {
             dot.heightAnchor.constraint(equalToConstant: 8),
         ])
 
-        let name = UIFactory.label(user.displayName, size: 12, weight: .semibold)
+        let isFollowed = store.community.isFollowing(uid: user.uid)
+        let displayTitle = isFollowed ? "★ \(user.displayName)" : user.displayName
+        let name = UIFactory.label(
+            displayTitle,
+            size: 12,
+            weight: .semibold,
+            color: isFollowed ? StudioTheme.amber : StudioTheme.primaryText
+        )
         let country = FoxRankFormatter.formatCountry(Int(user.country))
         let record = "\(user.totalWon)胜 \(user.totalLost)负"
         let sub = UIFactory.label("\(country) · \(record)", size: 10.5, color: StudioTheme.secondaryText, monospacedDigits: true)
@@ -1313,16 +1474,55 @@ extension LobbyViewController: NSTableViewDataSource, NSTableViewDelegate {
         let rankPill = PillBadge(text: user.rankDisplay, color: user.occupation > 0 ? StudioTheme.amber : StudioTheme.jade)
         let statusPill = PillBadge(text: user.status.displayName, color: statusColor)
 
+        let isSelfOrInvalid = (user.uid <= 0 || user.uid == store.context.myUID)
+        let isWaitingThisUser = (store.play.outgoingInvite?.targetUID == user.uid)
+        let eligibility = store.play.inviteEligibility(for: user.uid, status: user.status)
+
+        // If the user is currently playing in an active broadcast room, show a direct "观战" button!
+        let activePlayingRoom: LiveRoomBrief? = (user.status == .playing)
+            ? store.spectate.broadcastRooms.first(where: {
+                $0.blackPlayer?.uid == user.uid || $0.whitePlayer?.uid == user.uid
+            })
+            : nil
+
+        let watchBtn = UIFactory.button(title: "观战", controlSize: .mini, tint: StudioTheme.indigo)
+        watchBtn.isHidden = (activePlayingRoom == nil)
+        if let room = activePlayingRoom {
+            watchBtn.toolTip = "一键进入 \(user.displayName) 的正在对局房间观战"
+            cell.onTapWatch = { [weak self] in
+                guard let self else { return }
+                self.store.rooms.enterSpectateRoom(room)
+            }
+            watchBtn.target = cell
+            watchBtn.action = #selector(LobbyUserRowActionCell.handleWatchClick)
+        }
+
+        let inviteBtn = UIFactory.button(
+            title: isWaitingThisUser ? "等待中" : "约战",
+            controlSize: .mini,
+            tint: isWaitingThisUser ? StudioTheme.amber : StudioTheme.jade
+        )
+        inviteBtn.isHidden = isSelfOrInvalid || (activePlayingRoom != nil)
+        inviteBtn.isEnabled = isWaitingThisUser || eligibility.isEligible
+        inviteBtn.toolTip = isWaitingThisUser
+            ? "已向 \(user.displayName) 发送约战，点击可重新配置规则或查看"
+            : (eligibility.disabledReason ?? "向 \(user.displayName) 发送对弈邀请…")
+        cell.onTapInvite = { [weak self] in
+            self?.startInviteFromLobby(user: user)
+        }
+        inviteBtn.target = cell
+        inviteBtn.action = #selector(LobbyUserRowActionCell.handleInviteClick)
+
         let dmBtn = UIFactory.button(title: "私聊", controlSize: .mini)
-        dmBtn.isHidden = (user.uid <= 0 || user.uid == store.context.myUID)
+        dmBtn.isHidden = isSelfOrInvalid
         cell.onTapDM = { [weak self] in
             self?.startPrivateChatFromLobby(user: user)
         }
         dmBtn.target = cell
         dmBtn.action = #selector(LobbyUserRowActionCell.handleDMClick)
 
-        let rowView = UIFactory.hStack(spacing: 7, alignment: .centerY, views: [
-            dot, textCol, UIFactory.spacer(), rankPill, statusPill, dmBtn,
+        let rowView = UIFactory.hStack(spacing: 5, alignment: .centerY, views: [
+            dot, textCol, UIFactory.spacer(), rankPill, statusPill, watchBtn, inviteBtn, dmBtn,
         ])
         cell.addAutoLayoutSubview(rowView)
         rowView.pinEdges(to: cell, insets: .init(top: 5, left: 8, bottom: 5, right: 8))
@@ -1372,9 +1572,17 @@ extension LobbyViewController: NSTableViewDataSource, NSTableViewDelegate {
 
 @MainActor
 private final class LobbyUserRowActionCell: NSView {
+    var onTapInvite: (() -> Void)?
     var onTapDM: (() -> Void)?
+    var onTapWatch: (() -> Void)?
+    @objc func handleInviteClick() {
+        onTapInvite?()
+    }
     @objc func handleDMClick() {
         onTapDM?()
+    }
+    @objc func handleWatchClick() {
+        onTapWatch?()
     }
 }
 

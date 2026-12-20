@@ -23,6 +23,7 @@ final class AccountStore {
     var canLoadMoreNotices: Bool = false
     var lobbyAnnouncement: String = ""
     var unreadTaskCount: Int32 = 0
+    var myRecentGames: [ChessBookSummary] = []
 
     var displayedSystemNotices: [SystemNoticeItem] {
         selectedNoticeCategory == .unknown ? systemNotices : categorizedNotices
@@ -101,6 +102,7 @@ final class AccountStore {
         categorizedNotices = []
         canLoadMoreNotices = false
         unreadTaskCount = 0
+        myRecentGames = []
     }
 
     func handlePush(_ event: FGWPushEvent) {
@@ -193,13 +195,23 @@ final class AccountStore {
         let uid = context.myUID
         async let panelTask = try? context.sdk.social.fetchUserInfoPanel(targetUID: uid)
         async let vipTask = try? context.sdk.account.fetchVipInfo()
-        let (panel, vip) = await (panelTask, vipTask)
+        async let gamesTask = try? context.sdk.httpClient.fetchChessBookList(
+            category: .playerGames,
+            count: 20,
+            srcUID: uid,
+            dstUID: uid,
+            token: context.myToken
+        )
+        let (panel, vip, games) = await (panelTask, vipTask, gamesTask)
         guard generation == sessionGeneration, uid == context.myUID, context.isConnectedFGW else { return }
         if let panel {
             context.myUserPanel = panel
         }
         if let vip {
             context.myVipInfo = vip
+        }
+        if let games {
+            myRecentGames = games
         }
         context.notify(.auth, .accountInbox)
     }
@@ -301,7 +313,7 @@ final class AccountStore {
                 onlineTaskStatus = resp.onlineStatus
                 context.showToast("已领取在线时长任务奖励")
             } else {
-                context.showToast("领取在线任务失败 (code=\(resp.result))", isError: true)
+                context.showToast("领取在线任务失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .task))", isError: true)
             }
             await refreshTasksAndNotices()
             await refreshMyAccountPanel()
@@ -318,7 +330,7 @@ final class AccountStore {
             if resp.result == 0 {
                 context.showToast("已领取赛季任务「\(item.taskName)」奖励")
             } else {
-                context.showToast(resp.desc.isEmpty ? "领取赛季任务失败 (code=\(resp.result))" : resp.desc, isError: true)
+                context.showToast(resp.desc.isEmpty ? "领取赛季任务失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .task))" : resp.desc, isError: true)
             }
             await refreshSeasonTasksAndLogs()
             await refreshMyAccountPanel()
@@ -334,7 +346,7 @@ final class AccountStore {
             if resp.result == 0 {
                 context.showToast("已领取赛季奖励 #\(item.awardID)")
             } else {
-                context.showToast(resp.desc.isEmpty ? "领取赛季奖励失败 (code=\(resp.result))" : resp.desc, isError: true)
+                context.showToast(resp.desc.isEmpty ? "领取赛季奖励失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .task))" : resp.desc, isError: true)
             }
             await refreshSeasonTasksAndLogs()
             await refreshMyAccountPanel()
@@ -394,7 +406,7 @@ final class AccountStore {
             if resp.result == 0 {
                 context.showToast("已领取奖励 #\(item.awardID)")
             } else {
-                context.showToast(resp.desc.isEmpty ? "领取失败 (code=\(resp.result))" : resp.desc, isError: true)
+                context.showToast(resp.desc.isEmpty ? "领取失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .task))" : resp.desc, isError: true)
             }
             await refreshTasksAndNotices()
             await refreshMyAccountPanel()
@@ -411,7 +423,7 @@ final class AccountStore {
             if resp.result == 0 {
                 context.showToast("已领取每日任务「\(item.taskName)」奖励")
             } else {
-                context.showToast(resp.desc.isEmpty ? "领取失败 (code=\(resp.result))" : resp.desc, isError: true)
+                context.showToast(resp.desc.isEmpty ? "领取失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .task))" : resp.desc, isError: true)
             }
             await refreshTasksAndNotices()
             await refreshMyAccountPanel()
@@ -428,7 +440,7 @@ final class AccountStore {
                 let extra = resp.awardMoney > 0 ? "（+\(resp.awardMoney) 狐币）" : ""
                 context.showToast("已领取发财树奖励\(extra)")
             } else {
-                context.showToast(resp.awardDesc.isEmpty ? "发财树领取返回 (code=\(resp.result))" : resp.awardDesc, isError: true)
+                context.showToast(resp.awardDesc.isEmpty ? "发财树领取失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .task))" : resp.awardDesc, isError: true)
             }
             await refreshTasksAndNotices()
             await refreshMyAccountPanel()
@@ -514,7 +526,7 @@ final class AccountStore {
                 await refreshMyAccountPanel()
                 await refreshTasksAndNotices()
             } else {
-                context.showToast("该通知暂无可领狐币或已领取 (code=\(resp.result))", isError: true)
+                context.showToast("邮件领取失败：\(FoxRoomErrorFormatter.describe(Int32(resp.result), domain: .notice))", isError: true)
             }
         } catch {
             context.showToast("领取邮件狐币失败：\(error.localizedDescription)", isError: true)
@@ -527,7 +539,7 @@ final class AccountStore {
             if let nick = resp.nickname, !nick.isEmpty {
                 return nick
             }
-            context.showToast("获取随机昵称失败 (code=\(resp.result))", isError: true)
+            context.showToast("获取随机昵称失败：\(FoxRoomErrorFormatter.describe(Int32(resp.result), domain: .auth))", isError: true)
             return nil
         } catch {
             context.showToast("获取随机昵称失败：\(error.localizedDescription)", isError: true)
@@ -546,7 +558,7 @@ final class AccountStore {
             if resp.isAvailable {
                 context.showToast("昵称「\(trimmed)」可用")
             } else {
-                context.showToast(resp.resultDesc ?? "昵称「\(trimmed)」不可用 (code=\(resp.result))", isError: true)
+                context.showToast(resp.resultDesc ?? "昵称「\(trimmed)」不可用：\(FoxRoomErrorFormatter.describe(Int32(resp.result), domain: .auth))", isError: true)
             }
         } catch {
             context.showToast("昵称校验失败：\(error.localizedDescription)", isError: true)
@@ -591,7 +603,7 @@ final class AccountStore {
             if code == 0 {
                 context.showToast("已删除该系统通知")
             } else {
-                context.showToast("删除通知失败 (code=\(code))", isError: true)
+                context.showToast("删除通知失败：\(FoxRoomErrorFormatter.describe(code, domain: .notice))", isError: true)
             }
         } catch {
             context.showToast("删除通知失败：\(error.localizedDescription)", isError: true)
