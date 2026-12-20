@@ -28,13 +28,16 @@ final class PlayViewController: NSViewController {
     private let analysisOptionsBtn = UIFactory.button(title: "", symbol: "slider.horizontal.3", controlSize: .mini, tint: StudioTheme.jade)
     private var liveLocalKataBtn: NSButton!
 
-    // Inline confirmation banner (active game lock / match confirm / undo / scoring / draw / rematch)
+    // Inline confirmation banner (active game lock / match confirm / invite / undo / scoring / draw / rematch)
     private let promptCard = CardView()
     private let promptLabel = UIFactory.label("", size: 12, weight: .semibold, lines: 2)
+    private let promptSecondaryBtn = UIFactory.button(title: "修改规则…", controlSize: .small)
     private let promptAcceptBtn = UIFactory.button(title: "同意", prominent: true, controlSize: .small)
     private let promptDeclineBtn = UIFactory.button(title: "拒绝", controlSize: .small)
+    var onOpenInvitePlayerSheet: ((InviteTargetPlayer) -> Void)?
+    var onOpenCounterRuleSheet: ((GameRuleConfirmNotify) -> Void)?
     private enum PromptKind {
-        case activeGameLock, matchConfirm, ruleConfirm, autoInviteMakeRule
+        case activeGameLock, matchConfirm, ruleConfirm, autoInviteMakeRule, outgoingInvite
         case undo, scoring, draw, admitWin, rematch, capitalMulti
     }
     private var activePromptKind: PromptKind?
@@ -53,6 +56,18 @@ final class PlayViewController: NSViewController {
     private let moveConfirmAcceptBtn = UIFactory.button(title: "确认落子", prominent: true, controlSize: .small, tint: StudioTheme.jade)
     private let spectateBar = UIFactory.hStack(spacing: 8)
     private let spectateProgressBar = UIFactory.hStack(spacing: 6, alignment: .centerY)
+    // Spectate Trial Variation Banner (`PCChat 26009` replay & `26007` share)
+    private let spectateTrialBanner = CardView()
+    private let spectateTrialLabel = UIFactory.label("", size: 11.5, weight: .semibold, color: StudioTheme.indigo)
+    // Persistent compact live support / betting & vote card (spectating sidebar)
+    private let spectateBetStatusCard = CardView()
+    private let spectateBetTitleLabel = UIFactory.label("观战押分 / 竞猜", size: 11, weight: .semibold, color: StudioTheme.secondaryText)
+    private let spectateBetDetailLabel = UIFactory.label("", size: 11, color: StudioTheme.primaryText, monospacedDigits: true)
+    private let spectateBetRatioBar = NSProgressIndicator()
+    // End-of-game quick archive & AI review banner
+    private let endGameBanner = CardView()
+    private let endGameLabel = UIFactory.label("", size: 11.5, weight: .semibold, color: StudioTheme.jade)
+    private let endGameRevealBtn = UIFactory.button(title: "在访达中显示", symbol: "folder", controlSize: .small)
     private let spectateSlider = NSSlider()
     private let spectateMoveLabel = UIFactory.label("0 / 0", size: 11, weight: .semibold, color: .secondaryLabelColor, monospaced: true)
     private let spectateLiveBtn = UIFactory.button(title: "回到实时", symbol: "dot.radiowaves.left.and.right", prominent: true, controlSize: .small, tint: StudioTheme.amber)
@@ -180,12 +195,15 @@ final class PlayViewController: NSViewController {
         promptCard.fillColor = StudioTheme.indigo.withAlphaComponent(0.09)
         promptCard.borderColor = StudioTheme.indigo.withAlphaComponent(0.35)
         promptCard.isHidden = true
+        promptSecondaryBtn.target = self
+        promptSecondaryBtn.action = #selector(handlePromptSecondary)
+        promptSecondaryBtn.isHidden = true
         promptAcceptBtn.target = self
         promptAcceptBtn.action = #selector(handlePromptAccept)
         promptDeclineBtn.target = self
         promptDeclineBtn.action = #selector(handlePromptDecline)
         let promptRow = UIFactory.hStack(spacing: 8, alignment: .centerY, views: [
-            promptLabel, UIFactory.spacer(), promptDeclineBtn, promptAcceptBtn
+            promptLabel, UIFactory.spacer(), promptSecondaryBtn, promptDeclineBtn, promptAcceptBtn
         ])
         promptCard.addAutoLayoutSubview(promptRow)
         promptRow.pinEdges(to: promptCard, insets: .init(top: 8, left: 10, bottom: 8, right: 10))
@@ -218,14 +236,51 @@ final class PlayViewController: NSViewController {
             bar.pinEdges(to: actionBarSlot)
         }
 
+        // Spectate Trial Variation Banner (hidden unless replaying a room branch or trying moves)
+        spectateTrialBanner.cornerRadius = 8
+        spectateTrialBanner.fillColor = StudioTheme.indigo.withAlphaComponent(0.10)
+        spectateTrialBanner.borderColor = StudioTheme.indigo.withAlphaComponent(0.32)
+        spectateTrialBanner.isHidden = true
+        let spTrialUndoBtn = UIFactory.button(title: "悔一手", controlSize: .mini, target: self, action: #selector(doUndoSpectateTrial))
+        let spTrialShareBtn = UIFactory.button(title: "分享至聊天", symbol: "paperplane.fill", prominent: true, controlSize: .mini, tint: StudioTheme.indigo, target: self, action: #selector(doShareSpectateTrialBranch))
+        let spTrialExitBtn = UIFactory.button(title: "返回实况", controlSize: .mini, target: self, action: #selector(doClearSpectateTrial))
+        let spTrialRow = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
+            spectateTrialLabel,
+            UIFactory.spacer(),
+            spTrialUndoBtn,
+            spTrialShareBtn,
+            spTrialExitBtn,
+        ])
+        spectateTrialBanner.addAutoLayoutSubview(spTrialRow)
+        spTrialRow.pinEdges(to: spectateTrialBanner, insets: .init(top: 5, left: 8, bottom: 5, right: 8))
+
+        // End-of-game Quick Review & Auto-Saved SGF Banner
+        endGameBanner.cornerRadius = 8
+        endGameBanner.fillColor = StudioTheme.jade.withAlphaComponent(0.10)
+        endGameBanner.borderColor = StudioTheme.jade.withAlphaComponent(0.30)
+        endGameBanner.isHidden = true
+        let endGameReviewBtn = UIFactory.button(title: "立即 AI 复盘", symbol: "sparkles", prominent: true, controlSize: .small, tint: StudioTheme.jade, target: self, action: #selector(doSendToArchive))
+        endGameRevealBtn.target = self
+        endGameRevealBtn.action = #selector(doRevealAutoSavedSGF)
+        let endGameRow = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
+            endGameLabel,
+            UIFactory.spacer(),
+            endGameRevealBtn,
+            endGameReviewBtn,
+        ])
+        endGameBanner.addAutoLayoutSubview(endGameRow)
+        endGameRow.pinEdges(to: endGameBanner, insets: .init(top: 6, left: 10, bottom: 6, right: 10))
+
         let stageStack = UIFactory.vStack(spacing: 8, alignment: .leading, views: [
             statusRow,
             promptCard,
+            spectateTrialBanner,
+            endGameBanner,
             boardView,
             spectateProgressBar,
             actionBarSlot,
         ])
-        for child in [statusRow, promptCard, boardView, spectateProgressBar, actionBarSlot] {
+        for child in [statusRow, promptCard, spectateTrialBanner, endGameBanner, boardView, spectateProgressBar, actionBarSlot] {
             child.widthAnchor.constraint(equalTo: stageStack.widthAnchor).isActive = true
         }
         stageCol.addAutoLayoutSubview(stageStack)
@@ -475,12 +530,39 @@ final class PlayViewController: NSViewController {
         inspectorHeaderRow = UIFactory.hStack(spacing: 8, views: [inspectorSegment])
         inspectorSegment.widthAnchor.constraint(equalTo: inspectorHeaderRow.widthAnchor).isActive = true
 
+        // Compact persistent live support / betting & vote card (visible while spectating)
+        spectateBetStatusCard.cornerRadius = 9
+        spectateBetStatusCard.fillColor = StudioTheme.amber.withAlphaComponent(0.08)
+        spectateBetStatusCard.borderColor = StudioTheme.amber.withAlphaComponent(0.28)
+        spectateBetStatusCard.isHidden = true
+        spectateBetRatioBar.isIndeterminate = false
+        spectateBetRatioBar.minValue = 0
+        spectateBetRatioBar.maxValue = 100
+        spectateBetRatioBar.doubleValue = 50
+        spectateBetRatioBar.controlSize = .small
+        let openBetSheetBtn = UIFactory.button(title: "押分/竞猜", symbol: "ticket.fill", controlSize: .mini, tint: StudioTheme.amber, target: self, action: #selector(doOpenSupportVoteSheet(_:)))
+        let betTop = UIFactory.hStack(spacing: 6, alignment: .centerY, views: [
+            spectateBetTitleLabel,
+            UIFactory.spacer(),
+            openBetSheetBtn,
+        ])
+        let betStack = UIFactory.vStack(spacing: 4, alignment: .leading, views: [
+            betTop,
+            spectateBetRatioBar,
+            spectateBetDetailLabel,
+        ])
+        betTop.widthAnchor.constraint(equalTo: betStack.widthAnchor).isActive = true
+        spectateBetRatioBar.widthAnchor.constraint(equalTo: betStack.widthAnchor).isActive = true
+        spectateBetStatusCard.addAutoLayoutSubview(betStack)
+        betStack.pinEdges(to: spectateBetStatusCard, insets: .init(top: 6, left: 8, bottom: 6, right: 8))
+
         let inspectorStack = UIFactory.vStack(spacing: 10, alignment: .leading, views: [
             clockBar,
+            spectateBetStatusCard,
             inspectorHeaderRow,
             bodyHost,
         ])
-        for v in [clockBar, inspectorHeaderRow, bodyHost] {
+        for v in [clockBar, spectateBetStatusCard, inspectorHeaderRow, bodyHost] {
             v.widthAnchor.constraint(equalTo: inspectorStack.widthAnchor).isActive = true
         }
         container.addAutoLayoutSubview(inspectorStack)
@@ -1047,6 +1129,9 @@ final class PlayViewController: NSViewController {
         confirmMoveCheck.isHidden = (store.play.playMode != .livePlaying)
 
         // Prompt banner priority
+        promptSecondaryBtn.isHidden = true
+        promptAcceptBtn.isHidden = false
+        promptDeclineBtn.isHidden = false
         if let lockKey = store.play.pendingActiveGameLock {
             activePromptKind = .activeGameLock
             promptLabel.stringValue = "检测到未完成的在线对局（房间 #\(lockKey.roomID)），是否立即重连入座？"
@@ -1061,8 +1146,10 @@ final class PlayViewController: NSViewController {
             promptCard.isHidden = false
         } else if let ruleConfirm = store.play.pendingRuleConfirm {
             activePromptKind = .ruleConfirm
-            let sz = ruleConfirm.rule?.boardSize ?? 19
-            promptLabel.stringValue = "对手提议约战规则（\(sz)路 · 会话 #\(ruleConfirm.sessionID)），是否接受？"
+            let info = store.play.formatRuleConfirmSummary(ruleConfirm)
+            promptLabel.stringValue = "\(info.title) · \(info.detail)"
+            promptSecondaryBtn.title = "修改规则…"
+            promptSecondaryBtn.isHidden = !info.canChangeRule
             promptAcceptBtn.title = "同意规则"
             promptDeclineBtn.title = "拒绝"
             promptCard.isHidden = false
@@ -1072,6 +1159,14 @@ final class PlayViewController: NSViewController {
             promptLabel.stringValue = "已匹配 \(oppName)，请确认标准 19 路规则开局或取消协商"
             promptAcceptBtn.title = "确认规则"
             promptDeclineBtn.title = "取消"
+            promptCard.isHidden = false
+        } else if let outgoing = store.play.outgoingInvite {
+            activePromptKind = .outgoingInvite
+            promptLabel.stringValue = "正在等待 \(outgoing.targetName) 应答约战（剩余 \(outgoing.remainingSeconds)s）· \(outgoing.rule.summaryText)"
+            promptSecondaryBtn.title = "复制邀请码"
+            promptSecondaryBtn.isHidden = outgoing.roomCode.isEmpty
+            promptAcceptBtn.isHidden = true
+            promptDeclineBtn.title = "取消邀请"
             promptCard.isHidden = false
         } else if let snap = store.play.liveSnapshot, snap.pendingUndo != nil {
             activePromptKind = .undo
@@ -1370,7 +1465,9 @@ final class PlayViewController: NSViewController {
             spectateLastBtn.isEnabled = displayedTurn < totalTurns
             spectateLiveBtn.isHidden = !isReviewing
 
-            boardView.onSelectIntersection = nil
+            boardView.onSelectIntersection = { [weak self] x, y in
+                self?.store.play.placeSpectateTrialStone(x: x, y: y)
+            }
             if let snap = store.play.liveSnapshot, let spBoard {
                 let spMoveNums = store.settings.showMoveNumbers
                     ? GoBoardCanvasView.buildMoveNumberGrid(boardSize: spBoard.boardSize, board: spBoard.grid, moves: spBoard.moves)
@@ -1442,6 +1539,103 @@ final class PlayViewController: NSViewController {
                 } : nil
             }
         }
+        updateBannersAndSpectateBetCard()
+    }
+
+    private func updateBannersAndSpectateBetCard() {
+        // 1. Spectate Trial Variation Banner (`PCChat 26009` replay or local trial clicks)
+        let showTrial = store.play.playMode == .spectating && store.play.isViewingSpectateTrialBranch
+        spectateTrialBanner.isHidden = !showTrial
+        if showTrial {
+            let base = store.play.spectateTrialBaseTurn ?? 0
+            let cnt = store.play.spectateTrialMoves.count
+            let title = store.play.spectateTrialTitle.isEmpty ? "观战试下变化" : store.play.spectateTrialTitle
+            spectateTrialLabel.stringValue = "试下变化：\(title)（第\(base)手起 · \(cnt)手）"
+        }
+
+        // 2. Live Game End-of-Game Auto-Save & Quick AI Review Banner
+        let showEndBanner = store.play.playMode == .livePlaying && store.play.liveSnapshot?.isGameOver == true
+        endGameBanner.isHidden = !showEndBanner
+        if showEndBanner {
+            let resultText = store.play.liveSnapshot?.gameEndDisplay ?? "对局已结束"
+            if let savedURL = store.play.lastAutoSavedGameURL {
+                endGameLabel.stringValue = "终局：\(resultText) · 已自动存档 \(savedURL.lastPathComponent)"
+                endGameRevealBtn.isHidden = false
+            } else {
+                endGameLabel.stringValue = "终局：\(resultText) · 可一键转入 AI 复盘"
+                endGameRevealBtn.isHidden = true
+            }
+        }
+
+        // 3. Compact persistent Live Support / Betting & Vote Status Card (spectating sidebar)
+        guard store.play.playMode == .spectating else {
+            spectateBetStatusCard.isHidden = true
+            return
+        }
+        let betInfo = store.spectate.latestSupportBetInfo
+        let voteInfo = store.spectate.latestVoteInfo
+        let hasLiveRoom = store.play.liveSnapshot?.roomKey?.isValid == true
+        spectateBetStatusCard.isHidden = !hasLiveRoom
+        guard hasLiveRoom else { return }
+
+        let blackUID = store.play.liveSnapshot?.blackPlayer?.uid
+            ?? store.play.liveSnapshot?.rule?.blackUID
+            ?? store.spectate.activeSpectatingRoom?.blackPlayer?.uid
+            ?? 0
+        let whiteUID = store.play.liveSnapshot?.whitePlayer?.uid
+            ?? store.play.liveSnapshot?.rule?.whiteUID
+            ?? store.spectate.activeSpectatingRoom?.whitePlayer?.uid
+            ?? 0
+
+        let state = betInfo?.stageSupportState
+        let stage = state?.stage ?? betInfo?.stageBetSides.first?.stageSummary?.stage ?? 0
+        let stageLabel = stage > 0 ? "第\(stage)区间" : "押分/竞猜"
+        let statusSuffix: String
+        if let state {
+            if state.isEnded {
+                statusSuffix = "已封盘"
+            } else if state.timeLeftSeconds > 0 {
+                statusSuffix = "剩 \(state.timeLeftSeconds)s"
+            } else if !state.timeLeftPrompt.isEmpty {
+                statusSuffix = state.timeLeftPrompt
+            } else {
+                statusSuffix = "押分开放"
+            }
+        } else {
+            statusSuffix = "点击右侧刷新或下注"
+        }
+        spectateBetTitleLabel.stringValue = "\(stageLabel) · \(statusSuffix)"
+
+        let summaries = betInfo?.stageBetSides.compactMap(\.stageSummary) ?? []
+        let blackSum = summaries.first(where: { $0.betUID == blackUID })
+        let whiteSum = summaries.first(where: { $0.betUID == whiteUID })
+        let bMoney = blackSum?.betTotalMoney ?? 0
+        let wMoney = whiteSum?.betTotalMoney ?? 0
+        let totalMoney = bMoney + wMoney
+        let blackPct: Double
+        if totalMoney > 0 {
+            blackPct = (Double(bMoney) / Double(totalMoney)) * 100.0
+        } else if let bp = blackSum?.betTotalMoneyPercentage, bp > 0 {
+            blackPct = bp <= 1.0 ? bp * 100.0 : bp
+        } else {
+            blackPct = 50.0
+        }
+        spectateBetRatioBar.doubleValue = max(0, min(100, blackPct))
+
+        var detailParts: [String] = []
+        if totalMoney > 0 || blackSum != nil || whiteSum != nil {
+            let wPct = max(0, 100.0 - blackPct)
+            let bOdds = (blackSum?.betOdds ?? 0) > 0 ? String(format: " (%.2f)", blackSum!.betOdds) : ""
+            let wOdds = (whiteSum?.betOdds ?? 0) > 0 ? String(format: " (%.2f)", whiteSum!.betOdds) : ""
+            detailParts.append(String(format: "黑 %.0f%%%@ · 白 %.0f%%%@", blackPct, bOdds, wPct, wOdds))
+        } else {
+            detailParts.append("暂无实时押分数据")
+        }
+        if let voteInfo, !voteInfo.choices.isEmpty {
+            let voteSummary = voteInfo.choices.prefix(3).map { "\($0.choice): \($0.totalCount)票" }.joined(separator: " / ")
+            detailParts.append("竞猜：\(voteSummary)")
+        }
+        spectateBetDetailLabel.stringValue = detailParts.joined(separator: "  ·  ")
     }
 
     // MARK: - Actions
@@ -1451,7 +1645,11 @@ final class PlayViewController: NSViewController {
         analysisPane.isHidden = idx != 0
         chatPane.isHidden = idx != 1
         spectatorsPane.isHidden = idx != 2
+        store.spectate.isRoomChatFocused = (idx == 1)
         if idx == 1 {
+            if let roomID = store.play.liveSnapshot?.roomKey?.roomID ?? store.spectate.activeSpectatingRoom?.roomKey.roomID {
+                store.spectate.clearUnreadRoomChat(roomID: roomID)
+            }
             chatScrollController.update(
                 messageIDs: store.spectate.roomChatMessages.map(\.id),
                 forceScrollToBottom: false
@@ -1793,13 +1991,19 @@ final class PlayViewController: NSViewController {
             fallbackName: name,
             fallbackRank: rank,
             opponentUID: opponentUID,
-            isBlackSeat: isBlackSeat
-        ) { [weak self] game in
-            guard let self else { return }
-            self.playerProfilePopover?.close()
-            self.store.context.onRequestSwitchWorkspace?(.archive)
-            Task { await self.store.archive.openChessBook(game) }
-        }
+            isBlackSeat: isBlackSeat,
+            onOpenArchiveGame: { [weak self] game in
+                guard let self else { return }
+                self.playerProfilePopover?.close()
+                self.store.context.onRequestSwitchWorkspace?(.archive)
+                Task { await self.store.archive.openChessBook(game) }
+            },
+            onInvitePlayer: { [weak self] target in
+                guard let self else { return }
+                self.playerProfilePopover?.close()
+                self.onOpenInvitePlayerSheet?(target)
+            }
+        )
         let pop = NSPopover()
         pop.contentViewController = vc
         pop.behavior = .transient
@@ -1924,6 +2128,42 @@ final class PlayViewController: NSViewController {
     }
 
     @objc private func doSpectateRefreshRoom() { Task { await store.spectate.refreshSpectateRoomInfo() } }
+    @objc private func doUndoSpectateTrial() { store.play.undoSpectateTrialStone() }
+    @objc private func doClearSpectateTrial() { store.play.clearSpectateTrialBranch() }
+    @objc private func doShareSpectateTrialBranch() {
+        Task { await store.spectate.shareSpectateTrialBranch() }
+    }
+    @objc private func doRevealAutoSavedSGF() {
+        if let url = store.play.lastAutoSavedGameURL {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+    @objc private func handleReplayBranchFromChat(_ sender: NSButton) {
+        let row = sender.tag
+        guard store.spectate.roomChatMessages.indices.contains(row) else { return }
+        let msg = store.spectate.roomChatMessages[row]
+        if let branch = msg.variationBranch {
+            store.play.loadSpectateVariationBranch(branch, senderName: msg.senderName)
+        }
+    }
+    @objc private func doOpenSupportVoteSheet(_ sender: NSButton) {
+        let menu = NSMenu()
+        func addItem(_ title: String, action: Selector, tag: Int = 0) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.tag = tag
+            menu.addItem(item)
+        }
+        addItem("刷新本局押分态势", action: #selector(doSpectateFetchSupport))
+        addItem("押黑方 1,000 野狐币", action: #selector(doSpectateBetBlack))
+        addItem("押白方 1,000 野狐币", action: #selector(doSpectateBetWhite))
+        menu.addItem(.separator())
+        addItem("刷新竞猜投票状态", action: #selector(doSpectateFetchVote))
+        addItem("免费投票 · 选项 A", action: #selector(doSpectateVoteChoice(_:)), tag: Int(VoteChoiceType.choiceA.rawValue))
+        addItem("免费投票 · 选项 B", action: #selector(doSpectateVoteChoice(_:)), tag: Int(VoteChoiceType.choiceB.rawValue))
+        addItem("免费投票 · 选项 C", action: #selector(doSpectateVoteChoice(_:)), tag: Int(VoteChoiceType.choiceC.rawValue))
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
     @objc private func doSpectateShareInfo() { Task { await store.spectate.fetchSpectateShareInfo() } }
     @objc private func doSpectateFetchSupport() { Task { await store.spectate.fetchRoomSupportBetInfo() } }
     @objc private func doSpectateBetBlack() { Task { await store.spectate.placeRoomSupportBet(blackSide: true) } }
@@ -1941,6 +2181,24 @@ final class PlayViewController: NSViewController {
     @objc private func doSpectateChampionInfo() { Task { await store.spectate.loadChampionGiftsAndTopList() } }
     @objc private func doSpectateRedPacket() { Task { await store.spectate.sendRoomRedPacket() } }
 
+    @objc private func handlePromptSecondary() {
+        guard let kind = activePromptKind else { return }
+        switch kind {
+        case .ruleConfirm:
+            if let rc = store.play.pendingRuleConfirm {
+                onOpenCounterRuleSheet?(rc)
+            }
+        case .outgoingInvite:
+            if let code = store.play.outgoingInvite?.roomCode, !code.isEmpty {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(code, forType: .string)
+                store.context.showToast("已复制邀请码 \(code)")
+            }
+        default:
+            break
+        }
+    }
+
     @objc private func handlePromptAccept() {
         guard let kind = activePromptKind else { return }
         Task {
@@ -1949,6 +2207,7 @@ final class PlayViewController: NSViewController {
             case .matchConfirm: await store.play.answerAutoMatchConfirm(accept: true)
             case .ruleConfirm: await store.play.answerGameRuleConfirm(accept: true)
             case .autoInviteMakeRule: await store.play.answerAutoInviteMakeRule(accept: true)
+            case .outgoingInvite: break
             case .undo: await store.play.answerLiveUndo(accept: true)
             case .scoring: await store.play.answerLiveScoring(accept: true)
             case .draw: await store.play.answerLiveDraw(accept: true)
@@ -1967,6 +2226,7 @@ final class PlayViewController: NSViewController {
             case .matchConfirm: await store.play.answerAutoMatchConfirm(accept: false)
             case .ruleConfirm: await store.play.answerGameRuleConfirm(accept: false)
             case .autoInviteMakeRule: await store.play.answerAutoInviteMakeRule(accept: false)
+            case .outgoingInvite: await store.play.cancelActiveInvite()
             case .undo: await store.play.answerLiveUndo(accept: false)
             case .scoring: await store.play.answerLiveScoring(accept: false)
             case .draw: await store.play.answerLiveDraw(accept: false)
@@ -2064,10 +2324,23 @@ extension PlayViewController: NSTableViewDataSource, NSTableViewDelegate {
                 "\(msg.senderName.isEmpty ? "棋友 \(msg.senderUID)" : msg.senderName)：",
                 size: 11,
                 weight: .semibold,
-                color: StudioTheme.jade
+                color: msg.variationBranch != nil ? StudioTheme.indigo : StudioTheme.jade
             )
             let body = UIFactory.label(msg.content, size: 12, lines: 2)
-            let stack = UIFactory.vStack(spacing: 1, alignment: .leading, views: [header, body])
+            var views: [NSView] = [header, body]
+            if msg.variationBranch != nil {
+                let replayBtn = UIFactory.button(
+                    title: "在棋盘演示变化图",
+                    symbol: "play.fill",
+                    controlSize: .mini,
+                    tint: StudioTheme.indigo,
+                    target: self,
+                    action: #selector(handleReplayBranchFromChat(_:))
+                )
+                replayBtn.tag = row
+                views.append(replayBtn)
+            }
+            let stack = UIFactory.vStack(spacing: 2, alignment: .leading, views: views)
             cell.addAutoLayoutSubview(stack)
             stack.pinEdges(to: cell, insets: .init(top: 4, left: 4, bottom: 4, right: 4))
             return cell

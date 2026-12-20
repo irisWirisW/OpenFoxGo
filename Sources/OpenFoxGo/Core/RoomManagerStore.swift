@@ -118,10 +118,10 @@ final class RoomManagerStore {
         self.archive = archive
 
         self.cancellable = context.didChange
-            .filter { $0 == .liveGame || $0 == .archive }
+            .filter { $0 == .liveGame || $0 == .archive || $0 == .chat }
             .sink { [weak self] domain in
                 guard let self else { return }
-                if domain == .liveGame {
+                if domain == .liveGame || domain == .chat {
                     self.syncPlayAndSpectateTabs()
                 } else if domain == .archive {
                     self.syncActiveReviewTabMetadata()
@@ -429,6 +429,7 @@ final class RoomManagerStore {
             context.notify(.rooms, .liveGame)
 
         case .spectate(let room):
+            spectate?.clearUnreadRoomChat(roomID: room.roomKey.roomID)
             context.notify(.rooms)
             if let play, let spectate {
                 if play.playMode != .spectating || spectate.activeSpectatingRoom?.id != room.id {
@@ -611,7 +612,16 @@ final class RoomManagerStore {
                     ? (snap.whitePlayer?.nickname ?? "白方")
                     : (activeBrief.whitePlayer?.nick ?? "白方")
                 let title = "观战: \(bName) vs \(wName)"
-                let badge = snap.isGameOver ? "已结束" : (snap.moves.isEmpty ? "直播" : "\(snap.moves.count)手")
+                let baseBadge = snap.isGameOver ? "终局" : (snap.moves.isEmpty ? "直播" : "\(snap.moves.count)手")
+                let roomID = snap.roomKey?.roomID ?? activeBrief.roomKey.roomID
+                let unread = spectate?.unreadRoomChatByRoomID[roomID] ?? 0
+                let isCurrentlyActiveSpectateTab: Bool = {
+                    guard case .room(let activeID) = activeTarget,
+                          let activeTab = openRooms.first(where: { $0.id == activeID }),
+                          case .spectate(let r) = activeTab.kind else { return false }
+                    return r.roomKey.roomID == roomID
+                }()
+                let badge = (!isCurrentlyActiveSpectateTab && unread > 0) ? "\(baseBadge)·💬\(unread)" : baseBadge
 
                 if let idx = openRooms.firstIndex(where: {
                     if case .spectate(let existing) = $0.kind {

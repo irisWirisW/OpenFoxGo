@@ -35,6 +35,65 @@ final class SpectateStore {
     var activePCChatRoomKey: GameRoomKey?
     var isRoomChatConnected: Bool { activeChatNode != nil || activePCChatRoomKey != nil }
     var roomChatMessages: [RoomChatMessage] = []
+    var unreadRoomChatByRoomID: [Int32: Int] = [:]
+    var isRoomChatFocused: Bool = false
+
+    func clearUnreadRoomChat(roomID: Int32) {
+        if unreadRoomChatByRoomID.removeValue(forKey: roomID) != nil {
+            context.notify(.chat, .rooms)
+        }
+    }
+
+    /// Shares the current spectate trial variation (`play.spectateTrialMoves`) to the active room chat via PCChat `26007`.
+    func shareSpectateTrialBranch(comment: String = "") async {
+        guard play.playMode == .spectating,
+              let baseTurn = play.spectateTrialBaseTurn,
+              !play.spectateTrialMoves.isEmpty else {
+            context.showToast("当前没有可分享的试下变化图", isError: true)
+            return
+        }
+        guard let pcKey = activePCChatRoomKey ?? play.liveSnapshot?.roomKey else {
+            context.showToast("房间聊天通道未连接，暂无法分享变化图", isError: true)
+            return
+        }
+        let branchMoves: [PCChatBranchMove] = play.spectateTrialMoves.compactMap { mv in
+            guard let x = mv.x, let y = mv.y else { return nil }
+            return PCChatBranchMove(x: x, y: y, color: mv.color)
+        }
+        guard !branchMoves.isEmpty else { return }
+        let nextColor: Int32 = (play.spectateTrialMoves.last?.color == .black) ? 2 : 1
+        let branch = PCChatSetPieceBranch(
+            moves: branchMoves,
+            moveCount: Int32(branchMoves.count),
+            nextStone: nextColor,
+            startRound: Int32(baseTurn + 1),
+            desc: "变化图",
+            comment: comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        do {
+            try await context.sdk.pcChat.sendBranch(
+                branch,
+                in: pcKey,
+                senderName: context.myNickname,
+                grade: context.myUserPanel?.grade ?? Int32(context.currentLogin?.grade ?? 0)
+            )
+            // Optimistically append locally so the sender sees their shared branch right away
+            let localMsg = RoomChatMessage(
+                senderUID: context.myUID,
+                senderName: context.myNickname,
+                grade: context.myUserPanel?.grade ?? Int32(context.currentLogin?.grade ?? 0),
+                content: "[分享变化图] 第\(baseTurn + 1)手起 共\(branchMoves.count)手" + (comment.isEmpty ? "" : " \(comment)"),
+                roomKey: pcKey,
+                variationBranch: branch
+            )
+            roomChatMessages.append(localMsg)
+            if roomChatMessages.count > 200 { roomChatMessages.removeFirst() }
+            context.showToast("已将变化图（\(branchMoves.count)手）分享至房间聊天")
+            context.notify(.chat)
+        } catch {
+            context.showToast("分享变化图失败：\(error.localizedDescription)", isError: true)
+        }
+    }
     var roomChatPlayerCount: Int32 = 0
 
     // Lobby Public Chat (`OLD_CHAT_IP:8010`, `roomID == 0`)
@@ -142,6 +201,9 @@ final class SpectateStore {
             if roomChatMessages.count > 200 {
                 roomChatMessages.removeFirst()
             }
+            if !isRoomChatFocused && pcMsg.reqUID != context.myUID {
+                unreadRoomChatByRoomID[curKey.roomID, default: 0] += 1
+            }
             context.notify(.chat)
         }
     }
@@ -171,6 +233,9 @@ final class SpectateStore {
                     } else if let curKey = self.activePCChatRoomKey, branch.roomID == curKey.roomID {
                         self.roomChatMessages.append(chatMsg)
                         if self.roomChatMessages.count > 200 { self.roomChatMessages.removeFirst() }
+                        if !self.isRoomChatFocused && branch.reqUID != self.context.myUID {
+                            self.unreadRoomChatByRoomID[curKey.roomID, default: 0] += 1
+                        }
                         self.context.notify(.chat)
                     }
                 case .gmPunish(let punish):
@@ -851,7 +916,7 @@ final class SpectateStore {
                     if resp.jinYanRemainTime > 0 {
                         context.showToast("发言受限，禁言剩余 \(resp.jinYanRemainTime) 秒", isError: true)
                     } else {
-                        context.showToast("发送房间消息失败 (code=\(resp.retCode))", isError: true)
+                        context.showToast("发送房间消息失败：\(FoxRoomErrorFormatter.describe(resp.retCode, domain: .chat))", isError: true)
                     }
                 }
             } catch {
@@ -934,7 +999,7 @@ final class SpectateStore {
                 if resp.jinYanRemainTime > 0 {
                     context.showToast("发言受限，禁言剩余 \(resp.jinYanRemainTime) 秒", isError: true)
                 } else {
-                    context.showToast("发送大厅消息失败 (code=\(resp.retCode))", isError: true)
+                    context.showToast("发送大厅消息失败：\(FoxRoomErrorFormatter.describe(resp.retCode, domain: .chat))", isError: true)
                 }
             }
         } catch {
@@ -955,7 +1020,7 @@ final class SpectateStore {
                 guard generation == spectateRequestGeneration, play.liveSession === session else { return }
                 context.showToast("已重新同步观战房间盘面")
             } else {
-                context.showToast("刷新房间失败 (code=\(resp.result))", isError: true)
+                context.showToast("刷新房间失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .roomAndInvite))", isError: true)
             }
         } catch {
             guard generation == spectateRequestGeneration else { return }
@@ -1249,7 +1314,7 @@ final class SpectateStore {
                 let text = resp.choices.map { "\($0.choice.label):\($0.totalCount)人" }.joined(separator: " · ")
                 context.showToast(text.isEmpty ? "当前房间暂无竞猜轮次" : "竞猜投票：\(text)")
             } else {
-                context.showToast(resp.resultDesc.isEmpty ? "当前房间未开启竞猜 (code=\(resp.result))" : resp.resultDesc, isError: true)
+                context.showToast(resp.resultDesc.isEmpty ? "获取竞猜失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .betting))" : resp.resultDesc, isError: true)
             }
             context.notify(.liveGame)
         } catch {
@@ -1264,7 +1329,7 @@ final class SpectateStore {
             if resp.result == 0 {
                 context.showToast("已投票选项 \(choice.label)")
             } else {
-                context.showToast(resp.resultDesc.isEmpty ? "投票未成功 (code=\(resp.result))" : resp.resultDesc, isError: true)
+                context.showToast(resp.resultDesc.isEmpty ? "投票未成功：\(FoxRoomErrorFormatter.describe(resp.result, domain: .betting))" : resp.resultDesc, isError: true)
             }
         } catch {
             context.showToast("提交投票失败：\(error.localizedDescription)", isError: true)
@@ -1278,7 +1343,7 @@ final class SpectateStore {
             if resp.result == 0 {
                 context.showToast("已发送魔法表情【\(emoji.displayName)】")
             } else {
-                context.showToast(resp.errorDesc.isEmpty ? "发送魔法表情失败 (code=\(resp.result))" : resp.errorDesc, isError: true)
+                context.showToast(resp.errorDesc.isEmpty ? "发送魔法表情失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .payAndItem))" : resp.errorDesc, isError: true)
             }
         } catch {
             context.showToast("发送魔法表情失败：\(error.localizedDescription)", isError: true)
@@ -1291,7 +1356,7 @@ final class SpectateStore {
             let resp = try await context.sdk.interaction.fetchSkins(type: .chessboard)
             availableBoardSkins = resp.skins
             guard resp.result == 0, !resp.skins.isEmpty else {
-                context.showToast("未获取到可用棋盘皮肤 (code=\(resp.result))", isError: true)
+                context.showToast(resp.result == 0 ? "当前暂无可用棋盘皮肤" : "获取棋盘皮肤失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .payAndItem))", isError: true)
                 return
             }
             let curIdx = resp.skins.firstIndex(where: { $0.isCurrentSelected }) ?? -1
@@ -1300,7 +1365,7 @@ final class SpectateStore {
             if sel.result == 0 {
                 context.showToast("已切换云端棋盘皮肤：\(nextSkin.skinName.isEmpty ? "#\(nextSkin.skinID)" : nextSkin.skinName)")
             } else {
-                context.showToast("切换皮肤失败 (code=\(sel.result))", isError: true)
+                context.showToast("切换皮肤失败：\(FoxRoomErrorFormatter.describe(sel.result, domain: .payAndItem))", isError: true)
             }
         } catch {
             context.showToast("同步皮肤失败：\(error.localizedDescription)", isError: true)
@@ -1331,7 +1396,7 @@ final class SpectateStore {
             if resp.result == 0 {
                 context.showToast("已发送房间红包（\(amount) 野狐币 / \(count) 份）")
             } else {
-                context.showToast("发红包失败 (code=\(resp.result))", isError: true)
+                context.showToast("发红包失败：\(FoxRoomErrorFormatter.describe(resp.result, domain: .redPacket))", isError: true)
             }
         } catch {
             context.showToast("发红包失败：\(error.localizedDescription)", isError: true)
